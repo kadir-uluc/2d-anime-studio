@@ -30,6 +30,7 @@ from studio_config import (  # noqa: E402
     DEFAULT_FFMPEG,
     discover_character_specs,
     load_project_config,
+    resolve_audio_mastering_spec,
     resolve_canvas_spec,
     resolve_ost_path,
     resolve_project_dir,
@@ -144,9 +145,10 @@ def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict, char_specs: di
                 cs["lip_sync"] = False
                 coc_fixes += 1
             if "micro_gesture" not in cs:
+                app_info = cs.get("appearance") or cfg.get("characters", {}).get(cid.split("@")[0], {}).get("appearance", {})
                 if "<sigh>" in tts_t or "<whispers>" in tts_t:
                     cs["micro_gesture"] = "subtle_sigh"
-                elif cs.get("lip_sync") and idx % 3 == 0:
+                elif cs.get("lip_sync") and app_info.get("avert_gaze") and not app_info.get("unblinking"):
                     cs["micro_gesture"] = "avert_gaze_pre_speech"
 
         cstyle = sh.get("camera_style", "")
@@ -778,17 +780,37 @@ def produce_episode(
     write_wav_mono(sfx_wav, sr, build_foley_and_ambience_stem(sr, len(speech_buf), shots_meta, sfx_events))
     active_bgm_wav = build_adaptive_ost_bed(sr, len(speech_buf), shots_meta, cfg, bgm_wav, bgm_bed_wav)
 
+    audio_spec = resolve_audio_mastering_spec(cfg)
+    target_lufs = audio_spec["target_lufs"]
+    if audio_spec["preserve_dynamic_range"]:
+        # OST Bible Sec. 5: Broadcast dialogue anchor at -24 LKFS (+/-1) with 30 dB+ uncompressed dynamic range.
+        # Avoid loudnorm LRA=11 on the final mix so quiet whispers (25 dB) and impact peaks (105 dB) keep full theatrical swing;
+        # instead anchor the dialogue stem to target_lufs (-24 LKFS) and protect peaks with a transparent true-peak limiter.
+        master_filter = (
+            f"[0:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,highpass=f=85,"
+            f"loudnorm=I={target_lufs:.1f}:TP=-2.0:LRA=20,asplit=2[sp_sc][sp_mix];"
+            "[1:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,atrim=0:" + f"{total_dur:.3f},volume=0.22[bgm_raw];"
+            "[bgm_raw][sp_sc]sidechaincompress=threshold=0.012:ratio=5:attack=25:release=380[bgm_ducked];"
+            "[2:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,volume=0.82[sfx];"
+            "[sp_mix][bgm_ducked][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+            f"apad=whole_dur={total_dur + 3.5:.3f},alimiter=limit=-1.5dB:level=false,"
+            f"aresample=44100,atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
+        )
+    else:
+        master_filter = (
+            "[0:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,highpass=f=85,volume=1.35,asplit=2[sp_sc][sp_mix];"
+            "[1:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,atrim=0:" + f"{total_dur:.3f},volume=0.26[bgm_raw];"
+            "[bgm_raw][sp_sc]sidechaincompress=threshold=0.015:ratio=5:attack=25:release=380[bgm_ducked];"
+            "[2:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,volume=0.78[sfx];"
+            "[sp_mix][bgm_ducked][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+            f"apad=whole_dur={total_dur + 3.5:.3f},loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11,"
+            f"aresample=44100,atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
+        )
+
     subprocess.run([
         FFMPEG, "-y",
         "-i", sp_wav, "-stream_loop", "-1", "-i", active_bgm_wav, "-i", sfx_wav,
-        "-filter_complex",
-        "[0:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,highpass=f=85,volume=1.35,asplit=2[sp_sc][sp_mix];"
-        "[1:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,atrim=0:" + f"{total_dur:.3f},volume=0.26[bgm_raw];"
-        "[bgm_raw][sp_sc]sidechaincompress=threshold=0.015:ratio=5:attack=25:release=380[bgm_ducked];"
-        "[2:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,volume=0.78[sfx];"
-        "[sp_mix][bgm_ducked][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-        f"apad=whole_dur={total_dur + 3.5:.3f},loudnorm=I=-14:TP=-1.5:LRA=11,"
-        f"aresample=44100,atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]",
+        "-filter_complex", master_filter,
         "-map", "[aout]", "-ac", "1", "-ar", "44100", master_wav,
     ], check=True, stderr=subprocess.DEVNULL)
 
