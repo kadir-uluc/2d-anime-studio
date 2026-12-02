@@ -93,20 +93,32 @@ Characters MUST NEVER teleport abruptly from one location/time (e.g., a ballroom
 
 ---
 
-## SECTION 3: MANDATORY 3-STAGE OUTPUT SPECIFICATION
+## SECTION 3: MANDATORY 4-TIER PRODUCTION SCRIPT ARCHITECTURE (`v1.0` STANDARD)
 
-When producing any episode in any scenario, generate all **3 stages** cleanly:
+When producing any series or episode, deliver the synchronized **4-Tier Deliverable Suite** (`1. Pitch Bible` -> `2. Beat Sheet [25% Quarters]` -> `3. 6-Module Shooting Script` -> `4. Tech Cue Breakdowns & Automation JSON`) validated by `engine/script_blueprint.py`:
 
-### STAGE 1: FULL LITERARY SCRIPT (`KYAKUHON` — MINIMUM 40 DIALOGUE/V.O. LINES, 850+ WORDS, `en-US`)
-* Structured across **4 High-Retention Dramatic Beats**, with **explicit Outgoing Causal Hooks** at the end of Scenes 1–3 and **Incoming Establishing Bridges (`[ESTABLISHING TRANSITION]`)** opening every new location/time jump!
-* Include hidden `<director_note>Draft A + Alt B + Alt C -> Synthesis</director_note>` under each scene header, followed by pure `en-US` literary dialogue.
+### TIER 1 & TIER 2: PITCH BIBLE + 25% UNIVERSAL TIMING FRAMEWORK (`Q1–Q4 ±5%`)
+1. **Pitch Bible (`1_PITCH_BIBLE.md`):** Series logline, formats, world pillars, talismanic props, and canonical Gemini 3.8 voice cast.
+2. **Beat Sheet / Map (`*_BEAT_SHEET.md`):** Every episode's dramatic pacing MUST conform within `±5%` (`20%–30%` each) to the 4-quarter matrix:
+   * **Q1 (`00%–25%`) — Hook & Ambience:** World immersion, status quo, inciting catalyst.
+   * **Q2 (`25%–50%`) — Escalation & Friction:** Direct clash, magnified stakes, initial obstacle.
+   * **Q3 (`50%–75%`) — Climax / Crisis:** Irreversible turning point, physical/emotional rupture.
+   * **Q4 (`75%–100%`) — Resolution / Cliffhanger:** Fallout, moral cost, vacuum of silence, closing stinger.
 
-### STAGE 2: TWO-COLUMN SHOOTING SCRIPT (`AV EKONTE` — MINIMUM 38 CUTS)
-* **Left Column (VISUAL / CAMERA / GROUNDED SET CONTINUITY):** Shot ID, quantized duration, framing (`ESTABLISHING_WIDE`, `TWO_SHOT`, `OTS`, `INTENSE_PUSH`, `CUTAWAY_INSERT`), `location_time_caption` on scene transitions, Wide-Shot architectural furniture alignment, and grounded physical action.
-* **Right Column (AUDIO / VOCAL DIRECTION / LIP-SYNC TARGET & FOLEY):** Character + Gemini voice, `vocal_direction`, `lip_sync` target (`SpeakerName` vs `NONE [V.O./Listener]`), `en-US` line, L-Cut/J-Cut split point, and diegetic transition SFX.
+### TIER 3: THE 6-MODULE SHOOTING SCRIPT (`*_SCRIPT.md` — SCENE BLUEPRINT)
+Format EVERY scene as a strict 6-module production block parseable by `engine/script_blueprint.py`:
+1. **MODULE 1 (Slugline & Timecode):** `SCENE [NO] / [INT/EXT] - [LOCATION] - [LIGHT / TIME] [[START_MM:SS] - [END_MM:SS]] [Q1..Q4]`
+2. **MODULE 2 (Cinematography & Color Script):** `Cinematography: <framing, lens contrast>.` + `Palette: <3–4 dominant color tokens>.`
+3. **MODULE 3 (Audio & Foley Layer):** `AUDIO: <Diegetic [SFX], ambient hum, [OST Cue: ...]>`
+4. **MODULE 4 (Physical Action Block):** Strictly visual, camera-observable motion and `[PROP: ...]` interactions. **ZERO invisible internal thoughts.**
+5. **MODULE 5 (Dialogue & Subtext Parenthetical):** `CHARACTER NAME` (or `CHARACTER NAME (V.O.)`), next line `(Tone directive, vocal proximity, emotional subtext, physical restraint)`, followed by tight spoken lines.
+6. **MODULE 6 (Cadence Vectors & Transition):** Explicit ending puncture (`CUT TO:`, `SMASH CUT TO:`, `MATCH CUT TO:`, `DISSOLVE TO:`, `FADE OUT.`).
 
-### STAGE 3: BLENDER 2D RIG + GEMINI 3.8 TTS + SHORTS AUTOMATION JSON
-Produce valid automation JSON conforming to this exact schema:
+> **WRITER'S PRE-HANDOFF 6-POINT CHECKLIST (`python3 engine/script_blueprint.py validate`):**
+> `[ ] Action is Observable` | `[ ] Subtext in Parentheticals` | `[ ] Prop Continuity` | `[ ] Palette Consistency` | `[ ] Audio-Driven Cut Points` | `[ ] Runtime ±5% Quarter Compliance`
+
+### TIER 4: TECH CUE BREAKDOWNS & AUTOMATION JSON (`EPxx.json`)
+Run `engine/script_blueprint.py breakdown` and `compile` (or author full granular `EKONTE` JSON directly) conforming to this automation schema:
 
 ```json
 {

@@ -534,7 +534,7 @@ def produce_episode(
     sr = 44100
     for sh in raw_shots:
         aref = sh.get("audio_ref", "")
-        if not aref or aref.startswith("SILENT") or aref.startswith("MA_"):
+        if (not aref) or aref.startswith(("SILENT", "MA_", "TRANSITION", "TITLE")):
             continue
         lid = base_lid(aref)
         if lid not in wav_cache:
@@ -589,7 +589,7 @@ def produce_episode(
         if sh.get("sfx"):
             sfx_events.append((sh["sfx"], t_start))
 
-        if (not aref) or aref.startswith("SILENT") or aref.startswith("MA_"):
+        if (not aref) or aref.startswith(("SILENT", "MA_", "TRANSITION", "TITLE")):
             dur_s = float(sh.get("duration_sec", 2.0))
             append_silence(dur_s)
             sh["duration_sec"] = dur_s

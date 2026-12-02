@@ -19,38 +19,134 @@ if SCRIPT_DIR not in sys.path:
 from studio_config import REPO_ROOT  # noqa: E402
 
 
-BIBLE_TEMPLATE = """# {series_title} (`{slug}`) — Master Series Bible
+BIBLE_TEMPLATE = """# {series_title} (`{slug}`) — Tier 1: Pitch Bible & Series Blueprint
 
-## 1. Premise & Tone
+## 1. Executive Logline & Format
 - **Logline:** <Write your 1-2 sentence high-stakes micro-drama hook here.>
 - **Subtitle Language:** `{lang}`
 - **Visual Style:** Clean Cel-Shaded 2D Anime (16:9 Master + 9:16 Shorts)
+- **Narrative Standard:** 4-Tier Deliverable Suite (`1. Pitch Bible` -> `2. Beat Sheet (25% Quarters)` -> `3. 6-Module Shooting Script` -> `4. Tech Cue Breakdowns & Pipeline JSON`)
 
-## 2. Canonical Cast & Gemini 3.8 Voice Lock
+## 2. World Pillars
+- **Pillar 1 (Setting & Stakes):** <Define the central arena and ticking-clock stakes.>
+- **Pillar 2 (Visual Palette & Mood):** <Define signature color keys and lighting contrasts.>
+- **Pillar 3 (Talismanic Props):** <Name key recurring objects tracked across scenes.>
+
+## 3. Canonical Cast & Gemini 3.8 Voice Lock
 | Character ID | Display Name | Gemini 3.8 Voice | Side (`default_sign`) | Core Personality |
 |---|---|---|---|---|
 {cast_rows}
 
-## 3. Master Character Sheet Checklist (`assets/v3_rig/`)
+## 4. Master Character Sheet Checklist (`assets/v3_rig/`)
 For each `<cid>`:
 - `<cid>_torso.png` (1920x1080 transparent cutout, torso+neck stump only)
 - `<cid>_head_neutral.png`, `mid.png`, `open.png`, `blink.png`, `half_blink.png`
 - Optional expressive states: `angry.png`, `shock.png`, `sad.png`, `tearful.png`, `smirk.png`, `eye_dart.png`
 
-## 4. Standard Production Commands
+## 5. Production Workflow Commands (4-Tier Standard)
 ```bash
-# 1. Pre-render audits
+# Tier 3 -> Pre-Handoff QC + Tier 4 Tech Cues + Episode JSON Compile
+python3 engine/script_blueprint.py validate  projects/{slug}/scenes/EP01_SCRIPT.md
+python3 engine/script_blueprint.py breakdown projects/{slug}/scenes/EP01_SCRIPT.md
+python3 engine/script_blueprint.py compile   projects/{slug}/scenes/EP01_SCRIPT.md
+
+# Director Audits
 python3 .agents/skills/bijutsu-art-director/scripts/audit_assets.py projects/{slug}/scenes/EP01.json
 python3 .agents/skills/onkyo-sound-director/scripts/audit_sound.py projects/{slug}/scenes/EP01.json
 python3 .agents/skills/satsuei-dop-director/scripts/audit_cinematography.py projects/{slug}/scenes/EP01.json
 python3 .agents/skills/series-composition-director/scripts/audit_continuity.py projects/{slug}/scenes
 
-# 2. Gemini 3.8 TTS synthesis (Onkyo single-model lock)
+# Gemini 3.8 TTS + Blender 16:9 & 9:16 Render
 python3 engine/tts_synthesizer.py projects/{slug}/scenes/EP01.json
-
-# 3. Full Blender render + audio + 16:9 Master + <=30s 9:16 Shorts
 python3 engine/pipeline.py projects/{slug}/scenes/EP01.json
 ```
+"""
+
+BEAT_SHEET_TEMPLATE = """# {series_title} (`{slug}`) — EP01 Tier 2: 25% Beat Sheet / Pacing Map
+
+Target Runtime Budget: **05:00** (Strict ±5% tolerance per quarter -> `20%–30%` each)
+
+| Quarter | Runtime % | Timecode | Dramatic Function | Key Scenes | Pipeline Trigger |
+|---|---|---|---|---|---|
+| **Q1: Hook & Ambience** | `00% – 25%` | `00:00 - 01:15` | World immersion, status quo & inciting catalyst | SCENE 1 | Environments, Ambient SFX |
+| **Q2: Escalation & Friction** | `25% – 50%` | `01:15 - 02:30` | Direct clash, stakes magnified, first obstacle | SCENE 2 | Character Layout, VA |
+| **Q3: Climax / Crisis** | `50% – 75%` | `02:30 - 03:45` | Irreversible turning point / rupture | SCENE 3 | VFX, Main OST, Inserts |
+| **Q4: Resolution / Cliffhanger** | `75% – 100%` | `03:45 - 05:00` | Moral cost, silence vacuum, closing stinger | SCENE 4 | Heartbeat / Vacuum SFX, TBC |
+"""
+
+SHOOTING_SCRIPT_TEMPLATE = """# {series_title} (`{slug}`) — EP01 Tier 3: 6-Module Shooting Script
+
+---
+
+SCENE 1 / INT. MAIN HALL - NIGHT [00:00 - 01:15] [Q1]
+Cinematography: 16:9 Wide Architectural Setup (35mm -> 50mm). High-contrast rim lighting.
+Palette: Midnight indigo, silver steel, amber accent lamps.
+AUDIO: Distant city wind hum, slow ticking clock [OST Cue: mystery_secrets].
+
+{char_a_title} stands beside the floor-to-ceiling window holding [PROP: sealed_contract]. Rain streaks cross the glass pane.
+
+{char_a_upper}
+(Low, measured poise, barely concealing quiet fury)
+We agreed to settle this before midnight. You are three minutes late.
+
+{char_b_upper}
+(Cool, unhurried amusement stepping into the key light)
+And yet you waited anyway. *CLINK.*
+
+{char_b_title} sets a silver ring beside the contract on the lacquered table.
+CUT TO:
+
+---
+
+SCENE 2 / INT. ARCHIVE CORRIDOR - NIGHT [01:15 - 02:30] [Q2]
+Cinematography: 75mm Over-the-Shoulder compression, shallow depth of field.
+Palette: Cold slate blue, harsh overhead fluorescent highlights.
+AUDIO: Crisp leather footsteps on marble [SFX: footsteps_marble], tense low cello drone [OST Cue: tension_betrayal].
+
+{char_b_title} blocks the exit doorway with one gloved hand on the frame.
+
+{char_b_upper}
+(Sharp, challenging cadence leaning forward)
+Sign the addendum, or watch tomorrow's board vote erase everything you built.
+
+{char_a_title} lifts [PROP: sealed_contract] and slides the folder edge forward without blinking.
+MATCH CUT TO:
+
+---
+
+SCENE 3 / INT. COUNCIL CHAMBER - NIGHT [02:30 - 03:45] [Q3]
+Cinematography: 85mm Telephoto Push, Dutch angle tilt on impact beat.
+Palette: Crimson warning glow, obsidian shadow, sharp white highlight flash.
+AUDIO: Sudden gavel slam [SFX: body_thud], percussive bass hit [OST Cue: climax_revelation].
+
+{char_a_title} slams the signed ledger onto the mahogany table in front of {char_b_title}.
+
+{char_a_upper}
+(Icily calm, rising razor-sharp authority)
+Read clause seven aloud. As of tonight, I own the controlling vote.
+
+{char_b_upper}
+(Breathless, shocked recoil)
+No... that signature wasn't cleared until morning!
+
+Glass shatters beside the lectern: *CRASH.*
+SMASH CUT TO:
+
+---
+
+SCENE 4 / INT. PENTHOUSE BALCONY - LATE NIGHT [03:45 - 05:00] [Q4]
+Cinematography: 85mm Close-Up tightening to 110mm ECU eyes.
+Palette: Rainy cobalt blue, stark moonlight rim.
+AUDIO: Vacuum of silence breaking into heavy heartbeat [SFX: heartbeat], solitary piano chord [OST Cue: climax_revelation].
+
+{char_a_title} turns back toward the skyline as a black envelope slips under the suite door.
+
+{char_a_upper} (V.O.)
+(Whispering, haunted realization)
+Wait... nobody knew I came back tonight.
+
+Lightning wipes the frame silver over the crumpled black seal.
+FADE OUT.
 """
 
 
@@ -90,6 +186,7 @@ def create_project(slug: str, title: str = None, characters_spec: str = "", lang
         "assets/v6_rig",
         "audio/ost",
         "scenes",
+        "scenes/breakdowns",
         "output/shorts",
     ):
         os.makedirs(os.path.join(proj_dir, rel), exist_ok=True)
@@ -146,17 +243,39 @@ def create_project(slug: str, title: str = None, characters_spec: str = "", lang
         json.dump(config, f, ensure_ascii=False, indent=2)
 
     bible_path = os.path.join(proj_dir, "SERIES_BIBLE.md")
-    with open(bible_path, "w", encoding="utf-8") as f:
-        f.write(BIBLE_TEMPLATE.format(
+    pitch_path = os.path.join(proj_dir, "1_PITCH_BIBLE.md")
+    bible_txt = BIBLE_TEMPLATE.format(
+        series_title=series_title,
+        slug=slug_clean,
+        lang=lang,
+        cast_rows="\n".join(cast_rows),
+    )
+    for bp in (bible_path, pitch_path):
+        with open(bp, "w", encoding="utf-8") as f:
+            f.write(bible_txt)
+
+    char_a = chars[0][0] if chars else "protagonist"
+    char_b = chars[1][0] if len(chars) > 1 else char_a
+    beat_path = os.path.join(proj_dir, "scenes", "EP01_BEAT_SHEET.md")
+    with open(beat_path, "w", encoding="utf-8") as f:
+        f.write(BEAT_SHEET_TEMPLATE.format(series_title=series_title, slug=slug_clean))
+
+    script_path = os.path.join(proj_dir, "scenes", "EP01_SCRIPT.md")
+    with open(script_path, "w", encoding="utf-8") as f:
+        f.write(SHOOTING_SCRIPT_TEMPLATE.format(
             series_title=series_title,
             slug=slug_clean,
-            lang=lang,
-            cast_rows="\n".join(cast_rows),
+            char_a_title=char_a.title(),
+            char_b_title=char_b.title(),
+            char_a_upper=char_a.upper(),
+            char_b_upper=char_b.upper(),
         ))
 
     print(f"[CreateProject] ✓ Created '{series_title}' at: {proj_dir}")
-    print(f"  - Config: {cfg_path}")
-    print(f"  - Bible : {bible_path}")
+    print(f"  - Config      : {cfg_path}")
+    print(f"  - Pitch Bible : {pitch_path}")
+    print(f"  - Beat Sheet  : {beat_path}")
+    print(f"  - Script      : {script_path}")
     return proj_dir
 
 

@@ -5,7 +5,8 @@ This workspace hosts the **Universal 2D Layered Rig Anime Pipeline**: a project-
 ## 1. Studio Architecture
 - **`engine/`** (Shared universal motor — never edit per series):
   - `engine/studio_config.py`: Resolves `project_config.json`, character rigs (`assets/v3_rig/`), inserts (`assets/v6_rig/`), shared sprites, and OST stems.
-  - `engine/create_project.py`: Scaffolds any new anime series under `projects/<slug>/`.
+  - `engine/create_project.py`: Scaffolds any new anime series under `projects/<slug>/` with the **4-Tier Script Package** (`1_PITCH_BIBLE.md`, `EP01_BEAT_SHEET.md`, `EP01_SCRIPT.md`, `scenes/breakdowns/`).
+  - `engine/script_blueprint.py`: Validates the 6-Module Shooting Script + 25% Quarter Pacing (`Q1–Q4 ±5%`), extracts Tech Cue Breakdowns (`breakdown`), and compiles to studio JSON (`compile`).
   - `engine/tts_synthesizer.py`: Universal Gemini 3.8 TTS batch synthesizer with Onkyō single-model lock (`gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`), resume-safe WAV cache, and word-aligned slicing.
   - `engine/render_blender.py`: Universal Blender Eevee 2D layered rig renderer (Iroshitei color grading, rim-lights, dynamic eye shadow gradients, micro-drift camera, circular bokeh, fade/impact frames).
   - `engine/pipeline.py`: End-to-end episode producer (Enshutsu/Sakkan COC gates, multi-stem audio mix, `-14 LUFS`, 16:9 Master + smart speaker-tracked `<=30s` 9:16 Shorts).

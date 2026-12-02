@@ -10,7 +10,8 @@ Bu stüdyo; senaryo denetimi, Gemini 3.8 ile çoklu konuşmacı seslendirme (TTS
 2D Anime Dizi/
 ├── engine/                        # Evrensel stüdyo motoru (dizi bağımsızdır)
 │   ├── studio_config.py           # Proje bulma, project_config.json ve varlık keşfi
-│   ├── create_project.py          # Yeni dizi/proje iskeleti oluşturucu
+│   ├── create_project.py          # Yeni dizi iskeleti & 4 aşamalı senaryo şablonu
+│   ├── script_blueprint.py        # 6 modüllü senaryo QC, %25 çeyrek hesabı & JSON derleyici
 │   ├── tts_synthesizer.py         # Gemini 3.8 TTS toplu seslendirme & hizalı kesim
 │   ├── render_blender.py          # Blender Eevee 2D katmanlı rig & Iroshitei renderer
 │   └── pipeline.py                # Uçtan uca 16:9 Master + 9:16 Shorts üretim hattı
@@ -77,12 +78,28 @@ Bu komut `projects/benim_dizim/` altında tüm alt klasörleri, `project_config.
    * İsteğe bağlı ifadeler (motor diskte gördüğünü otomatik yükler): `angry.png`, `shock.png`, `sad.png`, `tearful.png`, `smirk.png`, `eye_dart.png`
 3. **Insert ve Başlık Kartları (`assets/v6_rig/`):** Yakın plan insert veya bölüm açılış kartı görselleri. Katmanlı hareketli insert'ler (`ring_slam`, `glass_shatter` vb.) gerekiyorsa `project_config.json` içindeki `inserts` bölümüne tanımlanır.
 
-### Adım 3 — Bölüm Senaryosu JSON Dosyasını Oluşturun (`scenes/EP01.json`)
-Yönetmen skill'leri JSON içinde özellikle şu kuralları bekler:
-* **Sahne Geçiş Köprüsü:** Bir ortamdan (`ENV_A`) başka bir ortama (`ENV_B`) geçerken ilk plan mutlaka `camera_style: "establishing_wide"` olmalıdır.
-* **V.O. ve Dinleyici Planları:** `dialogue.is_vo: true` veya `visual_focus: "listener_reaction"` planlarında konuşmayan karakterin `lip_sync` değeri `false` olmalıdır.
-* **Ses Kayması (Timbre Drift) Yasağı:** `vocal_direction` alanına aynı karakterin sesini başka sese benzetecek ifadeler (`deep bass`, `raspy tenor` vb. başka karaktere kayan yönergeler) yazılmaz.
-* **Shorts Kancaları:** `shorts_hooks` listesindeki her kesit `<= 30 saniye` olmalıdır (ideal `18–26 sn`).
+### Adım 3 — 4 Katmanlı Senaryo Paketi ve 6 Modüllü Sahne Mimarisi
+Yeni seri üretiminde tüm bölümler standart **4 Katmanlı Paket** üzerinden hazırlanır (`create_project.py` otomatik şablonları üretir):
+1. **Pitch Bible (`1_PITCH_BIBLE.md` / `SERIES_BIBLE.md`):** Format, logline, evren sütunları ve ses kastı kilidi.
+2. **Beat Sheet (`scenes/EP01_BEAT_SHEET.md`):** %25'lik 4 Çeyrek zamanlama bütçesi (**Q1** `%00–25` Kanca/Atmosfer, **Q2** `%25–50` Tırmanma, **Q3** `%50–75` Doruk/Kriz, **Q4** `%75–100` Çözülme/Cliffhanger — her çeyrek `±%5` tolerans içinde).
+3. **6 Modüllü Çekim Senaryosu (`scenes/EP01_SCRIPT.md`):** Her sahne şu 6 modülden oluşur:
+   * `SCENE [NO] / [INT/EXT] - [MEKAN] - [IŞIK/ZAMAN] [[MM:SS] - [MM:SS]] [Q1..Q4]`
+   * `Cinematography:` + `Palette:` (Işık ve renk paleti token'ları)
+   * `AUDIO:` (Diegetic `[SFX]`, ortam uğultusu, `[OST Cue: ...]`)
+   * **Fiziksel Eylem:** Yalnızca kameranın görebildiği aksiyon ve `[PROP: ...]` nesneleri (**iç düşünce cümlesi yasak**)
+   * **Diyalog:** `KARAKTER ADI` + `(Alt-metin / ses tonu parantezi)` + konuşma repliği
+   * **Geçiş Vektörü:** Sahne sonu kesin kesme (`CUT TO:`, `SMASH CUT TO:`, `MATCH CUT TO:`, `FADE OUT.`)
+4. **Teknik İşaret Dökümü ve JSON Derleme (`script_blueprint.py`):**
+   ```bash
+   # 6 maddelik Teslim Öncesi QC doğrulaması (Eylem gözlemi, parantez alt-metin, obje, palet, kesme, ±%5 çeyrek süre)
+   python3 engine/script_blueprint.py validate  projects/benim_dizim/scenes/EP01_SCRIPT.md
+
+   # Departman teknik dökümü (breakdowns/EP01_TECH_CUES.json)
+   python3 engine/script_blueprint.py breakdown projects/benim_dizim/scenes/EP01_SCRIPT.md
+
+   # Pipeline için hazır EP01.json dosyasına derle
+   python3 engine/script_blueprint.py compile   projects/benim_dizim/scenes/EP01_SCRIPT.md
+   ```
 
 ---
 

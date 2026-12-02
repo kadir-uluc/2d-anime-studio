@@ -751,11 +751,21 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     elif insert_res is not None:
         cam0, cam1, lens_mm, action_impact_f = insert_res
     else:
-        bg_path = os.path.join(ENV_DIR, f"{loc_preset.lower()}.png")
-        if not os.path.exists(bg_path):
-            cand = os.path.join(V6_DIR, f"{loc_preset.lower()}.png")
-            if os.path.exists(cand):
-                bg_path = cand
+        bg_key = shot.get("characters_in_frame", {}).get("background") or loc_preset.lower()
+        bg_path = None
+        for folder in (ENV_DIR, V6_DIR):
+            for stem in (bg_key, loc_preset.lower()):
+                for ext in (".png", ".jpg", ".jpeg", ""):
+                    cand = os.path.join(folder, f"{stem}{ext}")
+                    if os.path.isfile(cand):
+                        bg_path = cand
+                        break
+                if bg_path:
+                    break
+            if bg_path:
+                break
+        if bg_path is None:
+            bg_path = os.path.join(ENV_DIR, f"{bg_key}.png")
         bg_obj = make_plane("BG_Env", bg_path, 12.2, 6.9, loc=(0.0, 3.2, 1.48))
 
         bg_sc0 = 1.00

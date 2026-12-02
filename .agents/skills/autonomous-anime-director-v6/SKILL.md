@@ -73,20 +73,32 @@ Ana bölümü `1920x1080` (merkez `9:16` güvenli alanda) üret; işaretlenen 2�
 
 ---
 
-## BÖLÜM 3: ÇIKTI FORMATI VE ZORUNLU STANDARTLAR
+## BÖLÜM 3: 4 AŞAMALI PRODÜKSİYON SENARYO MİMARİSİ (`v1.0` STANDART)
 
-Kullanıcı herhangi bir senaryo için bölüm istediğinde çıktıyı eksiksiz olarak şu **3 aşamada** üret:
+Her yeni seri ve bölümde `engine/script_blueprint.py` ile doğrulanabilen senkronize **4 Katmanlı Çıktı Paketi** üret:
 
-### AŞAMA 1: TAM EDEBİ SENARYO (KYAKUHON — MİNİMUM 40 REPLİK / 850+ KELİME)
-* Kısa özet yazmak yasaktır. Her sahne sonunda **Çıkış Nedenselliği**, her yeni mekan/zaman başlangıcında ise **`[KURUCU GEÇİŞ PLANI]`** yer almak zorundadır.
-* Her sahne başlığının altında gizli `<director_note>...</director_note>` bloğunda A+B+C sentezini yaz, ardından saf edebi senaryoyu sun.
+### KATMAN 1 & KATMAN 2: PITCH BIBLE + %25 ÇEYREK ZAMANLAMA ÇERÇEVESİ (`Q1–Q4 ±%5`)
+1. **Pitch Bible (`1_PITCH_BIBLE.md`):** Formatlar, logline, evren sütunları, imza objeler ve Gemini 3.8 ses kastı kilidi.
+2. **Beat Sheet (`*_BEAT_SHEET.md`):** Her bölüm süresi şu 4 çeyrek bütçesine `±%5` (`%20–%30`) marjla oturmalıdır:
+   * **Q1 (`%00–%25`) — Kanca ve Atmosfer:** Dünya kurulumu, statüko, kıvılcım.
+   * **Q2 (`%25–%50`) — Tırmanma ve Sürtüşme:** Doğrudan çatışma, yükselen riskler, ilk engel.
+   * **Q3 (`%50–%75`) — Doruk / Kriz:** Geri dönüşü olmayan kırılma noktası.
+   * **Q4 (`%75–%100`) — Çözülme / Cliffhanger:** Bedel, sessizlik boşluğu (`vacuum`), kapanış şoku.
 
-### AŞAMA 2: İKİ SÜTUNLU SİNEMATİK ÇEKİM SENARYOSU (AV EKONTE — MİNİMUM 38 PLAN)
-* **Sol Sütun (GÖRÜNTÜ / KAMERA / MİMARİ SÜREKLİLİK):** Plan numarası, tam kare kuantize süre, kamera ölçeği (`ESTABLISHING_WIDE`, `TWO_SHOT`, `OTS`, `INTENSE_PUSH`, `CUTAWAY_INSERT`), sahne geçişlerinde `location_time_caption`, geniş açıyla uyumlu mobilya/perspektif konumu ve fiziksel eylem.
-* **Sağ Sütun (SES / DUDAK SENKRON HEDEFİ / SFX / DİYALOG):** Konuşan karakter, duygu tonu, `lip_sync` hedefi (`Konuşan Karakter` veya `YOK [İç Ses / Dinleyici]`), diyalog metni, L-Cut/J-Cut geçişi ve ortam ses köprüsü.
+### KATMAN 3: 6 MODÜLLÜ ÇEKİM SENARYOSU (`*_SCRIPT.md`)
+Her sahne şu 6 standart modülle yazılır:
+1. **MODÜL 1 (Slugline & Timecode):** `SCENE [NO] / [INT/EXT] - [MEKAN] - [IŞIK / ZAMAN] [[MM:SS] - [MM:SS]] [Q1..Q4]`
+2. **MODÜL 2 (Sinematografi & Renk Paleti):** `Cinematography: ...` + `Palette: ...`
+3. **MODÜL 3 (Ses & Foley Katmanı):** `AUDIO: Diegetic [SFX], ortam ugultusu, [OST Cue: ...]`
+4. **MODÜL 4 (Fiziksel Eylem):** Yalnızca kameranın görebildiği görsel hareket ve `[PROP: ...]` etkileşimleri (**iç ses/düşünce anlatımı yasaktır**).
+5. **MODÜL 5 (Diyalog & Alt-Metin Parantezi):** `KARAKTER ADI` (veya `KARAKTER ADI (V.O.)`), altında `(ses tonu, yakınlık, duygusal alt-metin)` ve sıkılaştırılmış replik.
+6. **MODÜL 6 (Geçiş Vektörü):** Kesin sahne sonu vurucu kesmesi (`CUT TO:`, `SMASH CUT TO:`, `MATCH CUT TO:`, `FADE OUT.`).
 
-### AŞAMA 3: KRİTA -> BLENDER 2D RIG & HİBRİT AI OTOMASYON JSON'U
-Blender Python (`bpy`) otomasyonunun doğrudan okuyacağı hatasız JSON çıktısını aşağıdaki şemaya göre üret:
+> **YAZAR TESLİM ÖNCESİ 6'LI KONTROL (`python3 engine/script_blueprint.py validate`):**
+> `[ ] Eylem Gözlemlenebilir` | `[ ] Parantezde Alt-Metin` | `[ ] Obje Sürekliliği` | `[ ] Palet Tutarlılığı` | `[ ] Ses/Görsel Kesme Noktası` | `[ ] ±%5 Çeyrek Süre Uyumu`
+
+### KATMAN 4: TEKNİK İŞARET DÖKÜMÜ (`breakdown`) & OTOMASYON JSON'U (`EPxx.json`)
+`engine/script_blueprint.py breakdown` ve `compile` ile üretilen veya doğrudan granüler detaylandırılan Blender/TTS JSON şeması:
 
 ```json
 {
