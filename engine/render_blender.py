@@ -469,6 +469,8 @@ def make_iroshitei_head(name, cid, state_files, w, h, neck_uv, parent_torso, iro
     fmix = nt.nodes.new("ShaderNodeMixShader")
 
     keys = list(state_files.keys())
+    if "neutral" in keys:
+        keys = ["neutral"] + [k for k in keys if k != "neutral"]
     tnodes = {}
     for k, path in state_files.items():
         tn = nt.nodes.new("ShaderNodeTexImage")
@@ -783,7 +785,9 @@ def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
     # Single-plane insert (configured or auto-discovered from assets/v6_rig/)
     img_path = resolve_insert_asset_path(loc_preset, V6_DIR, PROJ_CFG)
     if img_path and os.path.isfile(img_path):
-        pw, ph = (icfg.get("plane_size", [4.95, 2.78]) if icfg else [4.95, 2.78])
+        ch_ratio = float(CANVAS_SPEC.get("height", 1080)) / max(1.0, float(CANVAS_SPEC.get("width", 1920)))
+        default_ps = [4.95, round(4.95 * ch_ratio, 4)]
+        pw, ph = (icfg.get("plane_size", default_ps) if icfg else default_ps)
         ploc = tuple(icfg.get("plane_loc", [0.0, 1.5, 0.25]) if icfg else [0.0, 1.5, 0.25])
         make_plane("BG_Insert", img_path, float(pw), float(ph), loc=ploc)
         cam0 = list(icfg.get("cam0", [0.0, -3.55, 0.26]) if icfg else [0.0, -3.55, 0.26])
@@ -812,16 +816,24 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
         cs = shot.get("camera_style", "")
         if cs == "establishing_wide":
             lens_mm = 35.0
+        elif cs == "medium_shot":
+            lens_mm = 42.0
+        elif cs == "two_shot":
+            lens_mm = 50.0
         elif cs in ("close_up", "over_the_shoulder", "reaction_cut"):
             lens_mm = 75.0
-        elif cs in ("intense_push", "extreme_close_up"):
+        elif cs == "intense_push":
             lens_mm = 85.0
+        elif cs in ("extreme_close_up", "macro"):
+            lens_mm = 110.0
 
     action_impact_f = None
     insert_res = _render_configured_insert(loc_preset, tf) if (not is_title and not loc_preset.startswith("ENV_")) else None
 
+    ch_ratio = float(CANVAS_SPEC.get("height", 1080)) / max(1.0, float(CANVAS_SPEC.get("width", 1920)))
+
     if is_title and title_path:
-        make_plane("BG_Title", title_path, 4.95, 2.78, loc=(0.0, 1.5, 0.25))
+        make_plane("BG_Title", title_path, 4.95, round(4.95 * ch_ratio, 4), loc=(0.0, 1.5, 0.25))
         cam0 = [0.0, -3.45, 0.25]
         cam1 = [0.0, -3.10, 0.25]
         lens_mm = 50.0
@@ -843,7 +855,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                 break
         if bg_path is None:
             bg_path = os.path.join(ENV_DIR, f"{bg_key}.png")
-        bg_obj = make_plane("BG_Env", bg_path, 12.2, 6.9, loc=(0.0, 3.2, 1.48))
+        bg_obj = make_plane("BG_Env", bg_path, 12.2, round(12.2 * ch_ratio, 4), loc=(0.0, 3.2, 1.48))
 
         bg_sc0 = 1.00
         bg_sc1 = 1.028 if shot.get("camera_style") in ("establishing_wide", "two_shot", "intense_push") else 1.014
@@ -871,9 +883,14 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             if cid not in CHAR_SPECS:
                 continue
             cs = cstates.get(cid, {})
-            if shot.get("camera_style") == "over_the_shoulder":
-                s0 = float(CHAR_SPECS[cid].get("default_sign", -1.0))
-                x_pos = -0.65 if (s0 > 0 and fg_tag != f"ots_{cid}_left") else 0.65
+            if shot.get("camera_style") == "over_the_shoulder" and len(mid_chars) == 1:
+                if "_right" in fg_tag:
+                    x_pos = -0.52
+                elif "_left" in fg_tag:
+                    x_pos = 0.52
+                else:
+                    s0 = float(CHAR_SPECS[cid].get("default_sign", -1.0))
+                    x_pos = -0.65 if (s0 > 0 and fg_tag != f"ots_{cid}_left") else 0.65
             elif len(mid_chars) == 1:
                 x_pos = 0.35 if float(CHAR_SPECS[cid].get("default_sign", -1.0)) > 0 else -0.35
             else:
@@ -905,7 +922,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             blink_centers.append(rng.randint(int(tf * 0.65), tf - 10))
 
         for cid, (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock) in actors.items():
-            speaks = (bool(cs.get("lip_sync", False)) and lspk == cid)
+            speaks = (bool(cs.get("lip_sync", False)) and (lspk == cid or lspk == cid.split("@")[0]))
             emo_start = cs.get("emotion_start", "neutral")
             emo_end = cs.get("emotion_end", emo_start)
             loops = cs.get("micro_loops", ["breathing"])
@@ -1003,6 +1020,10 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                     st_pick = "mid"
                 elif is_dart and "eye_dart" in facs:
                     st_pick = "eye_dart"
+                elif (not speaks) and emo_end in facs and p >= 0.35:
+                    st_pick = emo_end
+                elif (not speaks) and emo_start in facs and p < 0.35:
+                    st_pick = emo_start
                 else:
                     st_pick = base_st
                 set_head_state(facs, st_pick, f)
@@ -1043,13 +1064,44 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
 
     lens_scale = lens_mm / 50.0
     cam_motion = shot.get("camera_motion", "auto")
+    cam_angle = shot.get("camera_angle", "eye_level")
+    staging_low = shot.get("staging_and_interaction", "").lower()
+    if cam_motion == "auto" and staging_low:
+        if "crane" in staging_low:
+            cam_motion = "crane_down" if any(k in staging_low for k in ("descend", "down", "into")) else "crane_up"
+        elif "tilt up" in staging_low or "tilting up" in staging_low:
+            cam_motion = "tilt_up"
+        elif "tilt down" in staging_low or "tilting down" in staging_low:
+            cam_motion = "tilt_down"
+        elif "track back" in staging_low or "pull back" in staging_low:
+            cam_motion = "track_back"
+        elif "macro" in staging_low or "push" in staging_low:
+            cam_motion = "push_in"
+    if cam_angle == "eye_level" and staging_low:
+        if "low angle" in staging_low or "low-angle" in staging_low:
+            cam_angle = "low_angle"
+        elif "high angle" in staging_low or "high-angle" in staging_low:
+            cam_angle = "high_angle"
+        elif "dutch" in staging_low:
+            cam_angle = "dutch_angle"
+
     if not is_title:
         if cam_motion == "track_back":
             cam1 = [cam0[0], cam0[1] - 0.85 * lens_scale, cam0[2]]
+        elif cam_motion in ("track_in", "push_in"):
+            cam1 = [cam0[0], cam0[1] + 0.65 * lens_scale, cam0[2]]
+        elif cam_motion == "crane_down":
+            cam0 = [cam0[0] - 0.14, cam0[1] - 0.55 * lens_scale, cam0[2] + 0.82]
+        elif cam_motion == "crane_up":
+            cam1 = [cam1[0] + 0.14, cam1[1] - 0.55 * lens_scale, cam1[2] + 0.82]
         elif cam_motion == "tilt_up":
             cam0 = [cam0[0], cam0[1], cam0[2] - 0.62]
         elif cam_motion == "tilt_down":
             cam0 = [cam0[0], cam0[1], cam0[2] + 0.52]
+        elif cam_motion == "pan_left":
+            cam1 = [cam0[0] - 0.55, cam0[1], cam0[2]]
+        elif cam_motion == "pan_right":
+            cam1 = [cam0[0] + 0.55, cam0[1], cam0[2]]
         elif cam_motion in ("static", "hold"):
             cam1 = list(cam0)
 
@@ -1075,7 +1127,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     loc_cap = shot.get("location_time_caption", "").strip()
     cap_png = os.path.join(out_root, f"_cap_{sid}.png")
     if loc_cap and os.path.exists(cap_png):
-        loc_cap_obj = make_plane("FG_LocCaption", cap_png, 2.88, 1.62, loc=(cm_x, cm_y + cap_dist, cm_z))
+        loc_cap_obj = make_plane("FG_LocCaption", cap_png, 2.88, round(2.88 * ch_ratio, 4), loc=(cm_x, cm_y + cap_dist, cm_z))
 
     add_optical_fade_plane(
         cm_x, fg_y, cm_z, tf,
@@ -1104,7 +1156,6 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     has_shake = bool(shot.get("camera_shake", False)) or (shot.get("sfx") in ("body_thud", "glass_shatter"))
     drift_scale = 0.0 if is_title else (0.65 if lens_mm >= 75.0 else 1.0)
 
-    cam_angle = shot.get("camera_angle", "eye_level")
     angle_pitch, angle_roll, angle_z_off = 0.0, 0.0, 0.0
     if not is_title:
         if cam_angle == "low_angle":
