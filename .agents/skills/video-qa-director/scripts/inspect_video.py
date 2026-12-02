@@ -25,6 +25,7 @@ def main():
     ap.add_argument("--out-dir", required=True, help="Çıkarılacak PNG karelerin klasörü")
     ap.add_argument("--frames", type=int, default=8, help="Çıkarılacak kare sayısı (varsayılan: 8)")
     ap.add_argument("--manifest", help="Opsiyonel *_manifest.json (hedef aspect_ratio ve bilinçli audio_vacuum pencerelerini doğrular)")
+    ap.add_argument("--target-lufs", type=float, default=None, help="Beklenen hedef LUFS (varsayılan: manifesto/proje veya -24.0)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.video):
@@ -32,14 +33,25 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
 
     vacuum_windows = []
+    dialogue_moments = []
     expected_canvas = None
+    target_lufs = args.target_lufs if args.target_lufs is not None else -24.0
     if args.manifest and os.path.isfile(args.manifest):
         with open(args.manifest, encoding="utf-8") as mf:
             mdata = json.load(mf)
         expected_canvas = mdata.get("canvas")
+        if args.target_lufs is None and mdata.get("target_lufs") is not None:
+            target_lufs = float(mdata["target_lufs"])
         for sh in mdata.get("shots", []):
             if sh.get("audio_vacuum"):
                 vacuum_windows.append((float(sh.get("start_s", 0.0)), float(sh.get("end_s", 0.0))))
+            if any(cs.get("lip_sync") for cs in sh.get("character_states", [])):
+                s0 = float(sh.get("start_s", 0.0))
+                s1 = float(sh.get("end_s", s0 + 1.0))
+                dialogue_moments.append({
+                    "shot_id": sh.get("shot_id", ""),
+                    "ts": round(0.5 * (s0 + s1), 2),
+                })
 
     # 1. ffprobe stream & container info
     pr = run_cmd([FFPROBE, "-v", "error", "-show_format", "-show_streams", "-of", "json", args.video])
@@ -86,19 +98,48 @@ def main():
         for a, b in re.findall(r"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", err)
     ]
 
-    # 3. Extract evenly spaced frames (skipping first/last 0.4s fades)
+    # 3. Extract evenly spaced frames + dialogue lip-sync inspection frames, verifying ffmpeg returncode
     n_frames = max(1, args.frames)
     t_start = min(0.8, total_dur * 0.05)
     t_end = max(t_start + 0.1, total_dur - 0.8)
     extracted = []
+    frame_errors = []
     for k in range(n_frames):
         ts = t_start + (t_end - t_start) * (k / max(1, n_frames - 1)) if n_frames > 1 else total_dur * 0.5
         out_png = os.path.join(args.out_dir, f"frame_{k+1:02d}_{ts:05.1f}s.png")
-        run_cmd([FFMPEG, "-y", "-ss", f"{ts:.2f}", "-i", args.video, "-frames:v", "1", out_png])
-        if os.path.isfile(out_png):
+        fr = run_cmd([FFMPEG, "-y", "-ss", f"{ts:.2f}", "-i", args.video, "-frames:v", "1", out_png])
+        if fr.returncode != 0 or not os.path.isfile(out_png):
+            frame_errors.append({"time_sec": round(ts, 2), "returncode": fr.returncode, "stderr": fr.stderr[-200:]})
+        else:
             extracted.append({"time_sec": round(ts, 2), "path": out_png})
 
+    dialogue_frames = []
+    for dm in dialogue_moments[:6]:
+        ts = min(max(0.1, dm["ts"]), max(0.2, total_dur - 0.1))
+        out_png = os.path.join(args.out_dir, f"dlg_{dm['shot_id']}_{ts:05.1f}s.png")
+        fr = run_cmd([FFMPEG, "-y", "-ss", f"{ts:.2f}", "-i", args.video, "-frames:v", "1", out_png])
+        if fr.returncode != 0 or not os.path.isfile(out_png):
+            frame_errors.append({"shot_id": dm["shot_id"], "time_sec": round(ts, 2), "returncode": fr.returncode})
+        else:
+            dialogue_frames.append({"shot_id": dm["shot_id"], "time_sec": round(ts, 2), "path": out_png})
+
     res_str = f"{v_stream['width']}x{v_stream['height']}" if v_stream else "NONE"
+    exp_res = f"{expected_canvas['width']}x{expected_canvas['height']}" if isinstance(expected_canvas, dict) and expected_canvas.get("width") else None
+    av_drift = round(abs(v_dur - a_dur), 3)
+    unintended_silences = [s for s in silences if not s.get("intentional_vacuum")]
+
+    checks = {
+        "resolution": "pass" if (exp_res is None or res_str == exp_res) else "fail",
+        "av_drift": "pass" if av_drift <= 0.15 else "fail",
+        "loudness_lufs": "pass" if (lufs is not None and abs(lufs - target_lufs) <= 2.5) else "fail",
+        "true_peak": "pass" if (true_peak is not None and true_peak <= -0.5) else "fail",
+        "black_segments": "pass" if not blacks else "fail",
+        "unintended_silences": "pass" if not unintended_silences else "fail",
+        "frame_extraction": "pass" if not frame_errors else "fail",
+    }
+    all_tech_pass = all(v == "pass" for v in checks.values())
+    decision = "ONAY_BEKLIYOR" if all_tech_pass else "REVİZYON"
+
     report = {
         "video": os.path.abspath(args.video),
         "size_mb": size_mb,
@@ -107,12 +148,18 @@ def main():
         "fps": fps,
         "video_dur_sec": round(v_dur, 3),
         "audio_dur_sec": round(a_dur, 3),
-        "av_drift_sec": round(abs(v_dur - a_dur), 3),
+        "av_drift_sec": av_drift,
+        "target_lufs": target_lufs,
         "integrated_lufs": lufs,
         "true_peak_dbfs": true_peak,
         "black_segments": blacks,
         "long_silences": silences,
+        "checks": checks,
+        "decision": decision,
+        "görsel_inceleme_gerekli": True,
+        "frame_extraction_errors": frame_errors,
         "extracted_frames": extracted,
+        "dialogue_frames": dialogue_frames,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

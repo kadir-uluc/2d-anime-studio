@@ -915,7 +915,7 @@ def produce_episode(
 
     manifest_out = os.path.join(cfg["paths"]["output"], f"{ep_stem}_manifest.json")
     with open(manifest_out, "w", encoding="utf-8") as mf:
-        json.dump({"episode": ep.get("episode"), "canvas": canvas, "duration_sec": total_dur, "shots": shots, "line_frame_spans": line_spans}, mf, ensure_ascii=False, indent=2)
+        json.dump({"episode": ep.get("episode"), "canvas": canvas, "target_lufs": target_lufs, "duration_sec": total_dur, "shots": shots, "line_frame_spans": line_spans}, mf, ensure_ascii=False, indent=2)
 
 
 def main():

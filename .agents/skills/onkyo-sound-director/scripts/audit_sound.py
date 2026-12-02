@@ -66,7 +66,7 @@ def main():
     for sh in shots:
         sid = sh.get("shot_id", "")
         aref = sh.get("audio_ref", "")
-        if aref.startswith(("TRANSITION", "SILENT", "MA_")) or aref == "TITLE":
+        if (not aref) or aref.startswith(("TRANSITION", "SILENT", "MA_", "TITLE")):
             continue
         lid = base_lid(aref)
         lids.add(lid)

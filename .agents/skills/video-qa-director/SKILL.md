@@ -1,7 +1,7 @@
 ---
 name: video-qa-director
 description: >-
-  Bağımsız 2D Anime Video Kalite Kontrol (QA) Yönetmeni. Üretilen MP4 videolarını teknik (ffprobe, -14 LUFS,
+  Bağımsız 2D Anime Video Kalite Kontrol (QA) Yönetmeni. Üretilen MP4 videolarını teknik (ffprobe, -24 LKFS / proje hedefi,
   siyah kare, sessizlik, A/V senkron kayması) ve görsel (kare kare kadraj, dudak senkronu, yüz gölgesi, bokeh/artefakt,
   altyazı temizliği, sahne geçişleri) açılarından denetler ve ONAY / REVİZYON raporu üretir.
 ---
@@ -18,7 +18,7 @@ description: >-
    ```
    Betik şu ölçümleri JSON + özet olarak verir:
    * Çözünürlük (proje belgelerindeki `aspect_ratio` hedefi ile karşılaştırılır), FPS, codec, video süresi, ses süresi ve **A/V kayma farkı (`av_drift_sec`)**
-   * **Entegre ses seviyesi (`I` LUFS)** ve **True Peak (`TP` dBTP)** (`hedef: -14.0 ± 1.5 LUFS`, `TP <= -0.5 dBTP`)
+   * **Entegre ses seviyesi (`I` LUFS)** ve **True Peak (`TP` dBTP)** (`hedef: proje OST rehberine göre -24.0 ± 1.5 LKFS veya web için -14.0 ± 1.5 LUFS`, `TP <= -0.5 dBTP`)
    * **Siyah kare tespiti (`blackdetect`)** — beklenmeyen 0.5 sn+ siyah boşluklar
    * **Uzun sessizlik tespiti (`silencedetect`)** — 2.5 sn+ ölü sessizlikler (`--manifest` verilirse `audio_vacuum: true` olan bilinçli dramatik sessizlikleri `intentional_vacuum: true` olarak ayırır)
    * Video boyunca eşit aralıklı (veya sahne değişimlerinden) PNG kareler (`frame_01.png` ... `frame_NN.png`)

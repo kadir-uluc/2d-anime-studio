@@ -117,6 +117,21 @@ def main():
         if dur_s > 4.5 and cstyle not in ("establishing_wide",):
             warnings.append({"shot_id": sid, "type": "LONG_SINGLE_SHOT", "msg": f"Tek plan süresi uzun ({dur_s:.1f}s > 4.5s) — _A/_B kesme veya tepki planı önerilir"})
 
+        # 8. Cross-check camera_angle / camera_motion against staging prose directives
+        st_low = sh.get("staging_and_interaction", "").lower()
+        cang = sh.get("camera_angle", "eye_level")
+        cmot = sh.get("camera_motion", "auto")
+        if "crane" in st_low and cmot == "auto":
+            warnings.append({"shot_id": sid, "type": "SPEC_CAMERA_MISMATCH", "msg": "Metinde 'crane' geçiyor ama camera_motion='auto'"})
+        if ("low angle" in st_low or "low-angle" in st_low) and cang == "eye_level":
+            warnings.append({"shot_id": sid, "type": "SPEC_CAMERA_MISMATCH", "msg": "Metinde 'low angle' geçiyor ama camera_angle='eye_level'"})
+        if ("high angle" in st_low or "high-angle" in st_low) and cang == "eye_level":
+            warnings.append({"shot_id": sid, "type": "SPEC_CAMERA_MISMATCH", "msg": "Metinde 'high angle' geçiyor ama camera_angle='eye_level'"})
+        if "dutch" in st_low and cang == "eye_level":
+            warnings.append({"shot_id": sid, "type": "SPEC_CAMERA_MISMATCH", "msg": "Metinde 'dutch' geçiyor ama camera_angle='eye_level'"})
+        if ("macro" in st_low or "extreme close" in st_low) and cstyle != "extreme_close_up":
+            warnings.append({"shot_id": sid, "type": "SPEC_CAMERA_MISMATCH", "msg": f"Metinde 'macro/ECU' geçiyor ama camera_style='{cstyle}'"})
+
     report = {
         "episode": ep.get("episode", "UNKNOWN"),
         "total_shots": len(shots),
