@@ -63,9 +63,24 @@
 
 ---
 
-## 3. Uygulama Planı (Onay Sonrası Küçük Commit'ler Halinde)
+## 3. Uygulanan Değişiklikler (Commit Kaydı & Doküman Karşılıkları)
 
-1. **Commit 1 — Spec Katmanı (`create_project.py`, `studio_config.py`, `script_blueprint.py`):** `[MM:SS - MM:SS]` süre/aksiyon beat ayrıştırma, kamera (`crane`, `tilt`, `macro`, `low/high/dutch`, `OTS`, `CU`, `wide`, `track`) ve sahne içi ışık/palet/vakum çıkarımı, OST cue tablosu ve karakter bible özelliklerinin (`scar`, `eye_color`, `wardrobe`, `props`) proje config + JSON'a aktarımı.
-2. **Commit 2 — Renderer & Ağız/Katman + Hareket (`render_blender.py`, `rig_2d_blender.py`):** `camera_angle` & `camera_motion` tüm modların (`crane_down/up`, `tilt_up/down`, `macro`, `track_in/back`, `dutch`, `low`, `high`) gerçek kamera uygulaması, `damian@24` varyant `lip_sync` düzeltmesi, `rig_2d_blender` + doğrulanmış `12/24 FPS` Sequence entegrasyonu.
-3. **Commit 3 — Ses & Audio Vacuum (`pipeline.py`):** Onaylanan `-24 LKFS` / `30+ dB` dinamik aralık mastering ve tüm Bible vakum anlarının (Ep1, Ep2, Ep4, Ep11 vb.) 1-kare hassasiyetli `3–5 sn` vakum kesimi + `avert_gaze_pre_speech` düzeltmesi.
-4. **Commit 4 — QA & Doküman Uyum Denetimleri (`inspect_video.py`, `audit_*.py`, `audit_spec_compliance.py`):** Eşik kontrolleri, kare çıkarma `returncode` kontrolü, `REVİZYON` / `görsel_inceleme_gerekli` karar mantığı, diyalog anı kare çıkarma ve EP01 üzerinde yeni `audit_spec_compliance.py` doğrulaması.
+- **Commit `fa05a68` — Spec Katmanı (`engine/studio_config.py`, `engine/create_project.py`, `engine/script_blueprint.py`):**
+  - `studio_config.py`: `parse_ost_cue_sheet()`, `parse_character_bible()`, `resolve_audio_mastering_spec()` eklendi (`3_OST_GUIDE.md` Cue tablosu, `-24 LKFS`, `2_CHARACTER_BIBLE.md` yara izi/göz rengi/kostüm/rekvizit ve `avert_gaze`/`unblinking` profili).
+  - `create_project.py`: `create_project()` artık `--ost-guide` ve `--character-bible` dosyalarından `ost_cues`, `ost_prompts` ve karakter `appearance` alanlarını boş `{}` yerine otomatik dolduruyor.
+  - `script_blueprint.py`: `parse_camera_directives()` (`crane`, `tilt`, `macro`, `low/high/dutch`, `OTS`, `CU`, `wide`, `track`), sahne bazlı `_infer_lighting_mood()` (aksiyon/ışık önceliği + açık `Palette:` uyarısı), `[MM:SS - MM:SS]` süre/aksiyon ara plan bölünmesi (`compile_to_episode_json()` -> EP01 `600.0 sn`, `136` shot), genişletilmiş `VACUUM_KEYWORDS` ve `target_duration_sec`/`compiled_duration_sec`/`compile_warnings` alanları eklendi.
+- **Commit `5193a50` — Renderer (`engine/render_blender.py`):**
+  - `render_shot()`: `extreme_close_up`/`macro` için `110mm` lens, `crane_down`/`crane_up`/`track_in`/`push_in`/`pan_left`/`pan_right`/`tilt_up`/`tilt_down` kamera hareketleri, `staging_and_interaction` fallback kamera ayrıştırması ve `lspk == cid.split("@")[0]` varyant dudak senkronu düzeltmesi uygulandı (`2.39:1` düzlem oranları ve `neutral` öncelik sırası korundu).
+- **Commit `60f516b` — Ses & Göz Kaçırma (`engine/pipeline.py`):**
+  - `run_enshutsu_and_sakkan_coc_gates()`: Kör `idx % 3 == 0` `avert_gaze_pre_speech` kuralı kaldırıldı; yalnızca karakterin `appearance.avert_gaze` profiline göre ve `unblinking` olmayan karakterlere uygulanıyor.
+  - `produce_episode()`: `resolve_audio_mastering_spec()` ile `3_OST_GUIDE.md` hedefli `-24.0 LKFS` diyalog anchor'u ve LRA=11 sıkıştırması olmadan `alimiter` korumalı `30 dB+` dinamik aralık desteği eklendi; manifest'e `target_lufs` yazılıyor.
+- **Commit `607d4f9` — QA & Uyum Denetimleri (`inspect_video.py`, `video-qa-director/SKILL.md`, `audit_cinematography.py`, `audit_sound.py`, `audit_spec_compliance.py`):**
+  - `inspect_video.py`: `expected_canvas` karşılaştırması, `-24.0` (veya manifest `target_lufs`) eşik kontrolleri (`checks`), `ffmpeg` kare çıkarma `returncode` kontrolü, manifest diyalog anlarından `dialogue_frames` çıkarımı ve `REVİZYON` / `ONAY_BEKLIYOR` + `görsel_inceleme_gerekli: true` kararı eklendi.
+  - `audit_cinematography.py`: `SPEC_CAMERA_MISMATCH` çapraz kontrolü eklendi.
+  - `audit_spec_compliance.py`: 4 kaynak doküman ile derlenmiş bölüm JSON'unu (süre, kamera yönergeleri, OST cue'ları, ışık çeşitliliği, vakum anları, karakter görünümü) karşılaştırıp uyumsuzlukta çıkış kodu `1` dönen denetleyici eklendi.
+
+### Doğrulama Çıktıları
+- `python3 engine/script_blueprint.py validate projects/the_unnamed_city/docs/4_SEASON_SCRIPT.md --episode EP01` → `error_count: 0`, `handoff_ready: true`, `total_duration_sec: 600.0`.
+- `audit_spec_compliance.py projects/the_unnamed_city/scenes/EP01.json` (eski çıktı) → `mismatch_count: 5`, `compliant: false`, `exit=1`.
+- Yeni derlenen `EP01` üzerinde `audit_spec_compliance.py` → `compiled_duration_sec: 600.0`, `mismatch_count: 0`, `compliant: true`, `exit=0`.
+- `inspect_video.py projects/the_unnamed_city/output/RIG_TEST_PROTO_1920x804.mp4` → `-15.4 LUFS` vs `-24.0` hedefi için `loudness_lufs: "fail"`, `decision: "REVİZYON"`, `görsel_inceleme_gerekli: true`.
