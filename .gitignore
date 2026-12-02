@@ -1,0 +1,22 @@
+# Secrets & OS
+.env
+.env.*
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Heavy media, renders & references
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.wav
+*.mp3
+*.m4a
+renders/
+references/
+audio/
+
+# Per-series workspaces & character/episode assets (kept locally)
+projects/
