@@ -2,13 +2,18 @@
 """
 Satsuei Kantoku (Görüntü Yönetmeni / DOP) — Render Öncesi Sinematografi Denetim Betiği.
 Kullanım:
-  python3 audit_cinematography.py projects/son_dugun_cani/scenes/EP02_V6_2_EN.json
+  python3 audit_cinematography.py projects/<series_slug>/scenes/EP01.json
 """
 import argparse
 import collections
 import json
 import os
 import sys
+
+ENGINE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "engine"))
+if ENGINE_DIR not in sys.path:
+    sys.path.insert(0, ENGINE_DIR)
+from studio_config import load_project_config, resolve_project_dir  # noqa: E402
 
 LENS_MAP = {
     "establishing_wide": "35mm_ELS",
@@ -20,21 +25,22 @@ LENS_MAP = {
     "extreme_close_up": "110mm_ECU",
     "cutaway_insert": "50mm_insert",
 }
-FLOATING_BLACKLIST = {
-    "desk_empty", "desk_dossier", "desk_signed",
-    "garden_table_intact", "garden_table_shattered",
-    "board_proxy", "board_marriage_51",
-    "suite_clean", "suite_gift_trap",
-}
 
 
 def main():
     ap = argparse.ArgumentParser(description="Pre-render anime cinematography audit")
     ap.add_argument("episode_json", help="Denetlenecek bölüm JSON dosyası")
+    ap.add_argument("--project", help="Opsiyonel proje kök klasörü")
     args = ap.parse_args()
 
     if not os.path.isfile(args.episode_json):
         sys.exit(f"[DOP_ERROR] JSON bulunamadı: {args.episode_json}")
+
+    try:
+        proj_dir = resolve_project_dir(episode_json=args.episode_json, project_dir=args.project)
+        floating_blacklist = set(load_project_config(proj_dir).get("blacklisted_fg_tags", []))
+    except Exception:
+        floating_blacklist = set()
 
     with open(args.episode_json, encoding="utf-8") as f:
         ep = json.load(f)
@@ -62,7 +68,7 @@ def main():
         mood_counts[mood] += 1
 
         # 1. Floating cutout blacklist
-        if fg in FLOATING_BLACKLIST:
+        if fg in floating_blacklist:
             warnings.append({"shot_id": sid, "type": "FLOATING_PROP", "msg": f"Yasaklı uçan masa etiketi: '{fg}'"})
 
         # 2. Scene jump without establishing_wide

@@ -24,25 +24,25 @@ URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MODEL = "lyria-3.5"
 
 THEMES = {
-    "ost_wedding_warm": (
-        "Instrumental Japanese anime soundtrack, elegant warm romantic grand piano and lush chamber strings, "
-        "luxury aristocratic wedding ballroom atmosphere, delicate harp arpeggios, emotional bittersweet elegance, "
-        "no vocals, no percussion, seamless loopable cinematic score, 84 BPM."
+    "ost_romance_yearning": (
+        "Instrumental Japanese anime soundtrack, warm expressive solo cello and delicate acoustic piano, "
+        "intimate fragile yearning and bittersweet nostalgic atmosphere, subtle chamber strings, "
+        "no vocals, seamless loopable cinematic score, 76 BPM."
     ),
     "ost_tension_betrayal": (
         "Instrumental Japanese anime dramatic thriller soundtrack, dark low cello ostinato, sharp staccato violin tension, "
-        "sparse haunting minor-key piano chords, emotional betrayal and high-stakes boardroom confrontation, "
-        "no vocals, cinematic orchestral suspense, 102 BPM."
+        "sparse haunting minor-key piano chords, psychological confrontation and high-stakes suspense, "
+        "no vocals, cinematic orchestral tension, 102 BPM."
     ),
-    "ost_rainy_mystery": (
-        "Instrumental Japanese anime nocturnal mystery soundtrack, minimalist cold glass-like piano melody, "
-        "deep atmospheric warm synth pad and muted cello swells, rainy midnight skyscraper penthouse mood, "
-        "enigmatic cool aristocratic tension, no vocals, 76 BPM."
+    "ost_mystery_secrets": (
+        "Instrumental Japanese anime nocturnal neo-noir soundtrack, minimalist cold glass-like piano melody, "
+        "deep atmospheric synth pad and muted low brass swells, rainy midnight city mystery, "
+        "enigmatic cool tension, no vocals, 78 BPM."
     ),
-    "ost_morning_hope": (
-        "Instrumental Japanese anime rebirth soundtrack, crisp bright acoustic piano melody with gentle hopeful strings, "
-        "golden morning sunlight streaming through curtains, quiet determination and strategic resolve, "
-        "no vocals, clean modern anime drama OST, 92 BPM."
+    "ost_climax_revelation": (
+        "Instrumental Japanese anime emotional climax soundtrack, sweeping dramatic string orchestra and resonant piano, "
+        "thunderous poignant revelation and tragic turning point, dynamic crescendo, "
+        "no vocals, clean cinematic anime drama OST, 94 BPM."
     ),
 }
 

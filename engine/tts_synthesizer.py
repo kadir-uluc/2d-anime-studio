@@ -5,7 +5,7 @@ resume-safe `.wav` caching, and Gemini multimodal silence-snapped slicing.
 
 Usage:
   python3 engine/tts_synthesizer.py projects/<slug>/scenes/EP01.json --dry-run
-  python3 engine/tts_synthesizer.py projects/<slug>/scenes/EP02_V7_2_EN.json
+  python3 engine/tts_synthesizer.py projects/<slug>/scenes/EP01.json
 """
 import argparse
 import base64

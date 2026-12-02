@@ -2,7 +2,7 @@
 """
 Series Composition (Dizi Kurgu & Devamlılık Şefi) — Çoklu Bölüm Devamlılık Denetim Betiği.
 Kullanım:
-  python3 audit_continuity.py projects/son_dugun_cani/scenes
+  python3 audit_continuity.py projects/<series_slug>/scenes
 """
 import argparse
 import glob

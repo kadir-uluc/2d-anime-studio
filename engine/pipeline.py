@@ -3,8 +3,8 @@ Universal 2D Anime Production Pipeline (`engine/pipeline.py`, v7.2)
 Project-agnostic master audio + OST + Blender parallel render + 16:9 Master + smart 9:16 Shorts exporter.
 
 CLI Usage:
-  python3 engine/pipeline.py projects/<slug>/scenes/EP01_V7_2_EN.json
-  python3 engine/pipeline.py projects/<slug>/scenes/EP02_V7_2_EN.json --workers 6
+  python3 engine/pipeline.py projects/<slug>/scenes/EP01.json
+  python3 engine/pipeline.py projects/<slug>/scenes/EP01.json --workers 6
 """
 import argparse
 import concurrent.futures
@@ -111,12 +111,7 @@ def base_lid(aref: str) -> str:
     return re.sub(r"_[A-Z]$", "", aref)
 
 
-FLOATING_CUTOUT_BLACKLIST = {
-    "desk_empty", "desk_dossier", "desk_signed",
-    "garden_table_intact", "garden_table_shattered",
-    "board_proxy", "board_marriage_51",
-    "suite_clean", "suite_gift_trap",
-}
+FLOATING_CUTOUT_BLACKLIST = set()
 
 
 def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict) -> dict:
@@ -251,7 +246,7 @@ def synth_dramatic_sfx(sr: int, total_samples: int, events: list) -> list:
             for off, dur_s in [(0.0, 0.22), (0.28, 0.30), (0.65, 0.18)]:
                 n = int(dur_s * sr)
                 add_at(t0 + off, [random.uniform(-1, 1) * 4200 * (0.5 + 0.5 * math.sin(math.tau * 32 * i / sr)) for i in range(n)])
-        elif kind == "seal_chime":
+        elif kind in ("bell_chime", "seal_chime"):
             n = int(1.5 * sr)
             add_at(t0, [10200 * math.exp(-2.4 * i / sr) * (0.5 * math.sin(math.tau * 1568 * i / sr) + 0.35 * math.sin(math.tau * 2349 * i / sr) + 0.15 * math.sin(math.tau * 3136 * i / sr)) for i in range(n)])
         elif kind == "heartbeat":
@@ -328,8 +323,8 @@ def build_foley_and_ambience_stem(sr: int, total_samples: int, shots_meta: list,
         i1 = min(total_samples, int(sm["end_s"] * sr))
         mood = sm.get("mood", "luxury_night")
         loc = sm.get("loc", "")
-        is_rainy = (mood == "rainy_blue") or ("RAIN" in loc) or ("GARDEN" in loc)
-        is_night_wind = (mood in ("luxury_night", "dramatic_rim")) and ("PENTHOUSE" in loc or "BALCONY" in loc or "ROOF" in loc)
+        is_rainy = (mood == "rainy_blue") or any(k in loc for k in ("RAIN", "STORM", "HARBOR", "DOCK", "BRIDGE", "CEMETERY"))
+        is_night_wind = (mood in ("luxury_night", "dramatic_rim")) and any(k in loc for k in ("EXT_", "ROOF", "OVERLOOK", "ALLEY", "TERRACE"))
 
         if is_rainy:
             amp, coef = 420.0, 0.14
@@ -514,7 +509,12 @@ def produce_episode(
     if audio_dir is None:
         audio_dir = os.path.join(cfg["paths"]["audio"], ep_stem)
     if bgm_wav is None:
-        bgm_wav = resolve_ost_path("kurogane_bgm", cfg) or os.path.join(cfg["paths"]["audio"], "kurogane_bgm.wav")
+        default_bgm = cfg.get("default_bgm", "default_bgm")
+        bgm_wav = (
+            resolve_ost_path(default_bgm, cfg)
+            or resolve_ost_path("main_theme", cfg)
+            or os.path.join(cfg["paths"]["audio"], f"{default_bgm}.wav")
+        )
     if out_16x9 is None:
         out_16x9 = os.path.join(cfg["paths"]["output"], f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_MASTER_16x9.mp4")
     if shorts_dir is None:

@@ -70,7 +70,7 @@ def _infer_sfx(audio_line: str, action_lines: list) -> str:
         ("elevator", "elevator_chime"), ("footstep", "footsteps_marble"),
         ("heartbeat", "heartbeat"), ("clink", "clink"), ("roulette", "clink"),
         ("dossier", "dossier_slide"), ("wind", "city_wind"), ("rain", "city_wind"),
-        ("slam", "body_thud"), ("thud", "body_thud"), ("chime", "seal_chime"),
+        ("slam", "body_thud"), ("thud", "body_thud"), ("chime", "bell_chime"),
     ):
         if kw in joined:
             return tag
@@ -354,7 +354,9 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             "camera_style": "establishing_wide",
             "camera_angle": "eye_level",
             "camera_motion": "auto",
+            "impact_frame": False,
             "visual_focus": "architecture_transition",
+            "prop_state": "default",
             "characters_in_frame": {"foreground": "none", "midground": [], "background": bg_asset},
             "staging_and_interaction": action_summary,
             "character_states": [],
@@ -374,7 +376,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             other = [c for c in mid_cast if c != spk_l]
             two_pair = [spk_l, other[0]] if other else ([spk_l] if (not char_ids or spk_l in char_ids) else [])
             states_speaker = [
-                {"character": c, "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (c == spk_l and not is_vo)}
+                {"character": c, "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (c == spk_l and not is_vo), "micro_loops": ["breathing"]}
                 for c in two_pair
             ]
             cstyle = "over_the_shoulder" if len(two_pair) == 2 else "close_up"
@@ -389,7 +391,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     ("B", round(est_sec * 0.5, 2), sub_b, "listener_reaction" if other else "speaker"),
                 ):
                     st_p = [
-                        {"character": c, "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (focus_p == "speaker" and c == spk_l and not is_vo)}
+                        {"character": c, "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (focus_p == "speaker" and c == spk_l and not is_vo), "micro_loops": ["breathing"]}
                         for c in two_pair
                     ]
                     shots.append({
@@ -403,7 +405,10 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                         "lighting_mood": mood,
                         "camera_style": cstyle if part == "A" else ("close_up" if other else "intense_push"),
                         "camera_angle": "eye_level",
+                        "camera_motion": "auto",
+                        "impact_frame": False,
                         "visual_focus": focus_p,
+                        "prop_state": "default",
                         "characters_in_frame": {"foreground": f"ots_{other[0]}_right" if (cstyle == "over_the_shoulder" and other and part == "A") else "none", "midground": two_pair, "background": bg_asset},
                         "staging_and_interaction": action_summary if d_i == 0 else f"{dlg['speaker']} responds.",
                         "character_states": st_p,
@@ -430,7 +435,10 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     "lighting_mood": mood,
                     "camera_style": cstyle,
                     "camera_angle": "eye_level",
+                    "camera_motion": "auto",
+                    "impact_frame": False,
                     "visual_focus": "speaker",
+                    "prop_state": "default",
                     "characters_in_frame": {"foreground": "none", "midground": two_pair, "background": bg_asset},
                     "staging_and_interaction": action_summary if d_i == 0 else f"{dlg['speaker']} delivers line.",
                     "character_states": states_speaker,
@@ -450,6 +458,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
     ep_payload = {
         "project_title": cfg["series_title"],
         "episode": parsed["episode"],
+        "engine_version": "v7.2_7role_studio",
         "title_en": parsed["title"],
         "language": cfg.get("subtitle_language", "en-US"),
         "aspect_ratio": "16:9_center_safe_9:16",

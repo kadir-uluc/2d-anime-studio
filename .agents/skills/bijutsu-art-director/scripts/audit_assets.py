@@ -2,7 +2,7 @@
 """
 Bijutsu Kantoku (Sanat Yönetmeni) — Bölüm Görsel Varlık & Rig Bütünlüğü Denetim Betiği.
 Kullanım:
-  python3 audit_assets.py projects/son_dugun_cani/scenes/EP02_V6_2_EN.json
+  python3 audit_assets.py projects/<series_slug>/scenes/EP01.json
 """
 import argparse
 from collections import deque
@@ -31,10 +31,10 @@ def _resolve_cli_dirs():
             proj_arg = sys.argv[idx_p + 1]
     proj_dir = resolve_project_dir(episode_json=ep_arg, project_dir=proj_arg)
     cfg = load_project_config(proj_dir)
-    return proj_dir, cfg["paths"]["environments"], cfg["paths"]["v3_rig"], cfg["paths"]["v6_rig"]
+    return proj_dir, cfg, cfg["paths"]["environments"], cfg["paths"]["v3_rig"], cfg["paths"]["v6_rig"]
 
 
-PROJ, ENV_DIR, V3_DIR, V6_DIR = _resolve_cli_dirs()
+PROJ, CFG, ENV_DIR, V3_DIR, V6_DIR = _resolve_cli_dirs()
 
 EMO_TO_SPRITE = {
     "neutral": "neutral",
@@ -46,13 +46,8 @@ EMO_TO_SPRITE = {
 }
 
 
-FLOATING_BLACKLIST = {
-    "desk_empty", "desk_dossier", "desk_signed",
-    "garden_table_intact", "garden_table_shattered",
-    "board_proxy", "board_marriage_51",
-    "suite_clean", "suite_gift_trap",
-}
-PROCEDURAL_FG = {"none", "shock_lines", "tbc_cliffhanger_en", "rewind_seal_flash"}
+FLOATING_BLACKLIST = set(CFG.get("blacklisted_fg_tags", []))
+PROCEDURAL_FG = {"none", "shock_lines", "tbc_cliffhanger_en"}
 
 
 def count_interior_alpha_holes(png_path: str) -> int:
@@ -116,8 +111,8 @@ def main():
                 missing_inserts.add(f"{loc} -> {bg}")
         elif bg:
             used_bgs.add(bg)
-            if not os.path.isfile(os.path.join(ENV_DIR, f"{bg}.jpg")):
-                missing_bgs.add(f"{bg}.jpg")
+            if not any(os.path.isfile(os.path.join(ENV_DIR, f"{bg}{ext}")) for ext in (".png", ".jpg", ".jpeg", "")):
+                missing_bgs.add(f"{bg}.png/.jpg")
 
         if fg in FLOATING_BLACKLIST:
             blacklisted_fg_tags.add(fg)

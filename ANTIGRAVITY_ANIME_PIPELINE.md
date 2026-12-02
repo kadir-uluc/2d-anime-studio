@@ -11,14 +11,14 @@ This workspace hosts the **Universal 2D Layered Rig Anime Pipeline**: a project-
   - `engine/render_blender.py`: Universal Blender Eevee 2D layered rig renderer (Iroshitei color grading, rim-lights, dynamic eye shadow gradients, micro-drift camera, circular bokeh, fade/impact frames).
   - `engine/pipeline.py`: End-to-end episode producer (Enshutsu/Sakkan COC gates, multi-stem audio mix, `-14 LUFS`, 16:9 Master + smart speaker-tracked `<=30s` 9:16 Shorts).
 - **`.agents/skills/`** (Multi-project director & QA skills):
-  - `autonomous-anime-director-v6-en` / `autonomous-anime-director-v6` (Screenwriter & Director)
+  - `autonomous-anime-director-v7-en` / `autonomous-anime-director-v7` (Screenwriter & Director)
   - `bijutsu-art-director` (`audit_assets.py`)
   - `onkyo-sound-director` (`audit_sound.py`)
   - `ost-composer-director` (`generate_ost_themes.py`)
   - `satsuei-dop-director` (`audit_cinematography.py`)
   - `series-composition-director` (`audit_continuity.py`)
   - `video-qa-director` (`inspect_video.py`)
-- **`projects/<slug>/`** (Isolated series workspaces, e.g., `projects/son_dugun_cani/`):
+- **`projects/<slug>/`** (Isolated series workspaces, e.g., `projects/my_series/`):
   - `project_config.json`, `SERIES_BIBLE.md`, `assets/{environments,v3_rig,v6_rig}`, `audio/`, `scenes/`, `output/`
 
 ## 2. Starting a New Anime Series

@@ -213,7 +213,7 @@ def add_impact_flash_plane(cm_x: float, fg_y: float, cm_z: float, tf: int, impac
 
 
 def _add_flash_overlay(shot: dict, tf: int):
-    if shot.get("shot_id", "") in ("C03_04", "C02_02") or shot.get("sfx") in ("camera_flash",):
+    if shot.get("camera_flash") or shot.get("sfx") in ("camera_flash", "lightning"):
         fmat = bpy.data.materials.new("Mat_FlashOverlay")
         fmat.use_nodes = True
         if hasattr(fmat, "surface_render_method"):
@@ -654,9 +654,10 @@ def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
             lname = lyr.get("name", f"Rig_Layer_{lidx}")
             obj = make_plane(lname, lp, lw, lh, loc=(lx0, ly, lz0))
 
-            if mode == "ring_slam":
+            if mode == "drop_impact":
+                is_base_prop = lyr.get("role") == "base_prop" or lidx == 0
                 for f in range(1, tf + 1, 2):
-                    if "Box" in lname or lidx == 0:
+                    if is_base_prop:
                         if f < imp_f:
                             obj.location = (lx0, ly, lz0 + 0.03 * math.sin(f * 0.7))
                         else:
@@ -673,11 +674,11 @@ def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
                             obj.rotation_euler = (0.0, math.radians(rot1), 0.0)
                     obj.keyframe_insert("location", frame=f)
                     obj.keyframe_insert("rotation_euler", frame=f)
-            elif mode == "glass_shatter":
-                is_intact = "Intact" in lname
-                is_shards = "Shard" in lname
+            elif mode == "burst_reveal":
+                hide_on_impact = bool(lyr.get("hide_after_impact", False))
+                drift_on_impact = bool(lyr.get("drift_after_impact", False))
                 for f in range(1, tf + 1, 2):
-                    if is_intact:
+                    if hide_on_impact:
                         if f < imp_f:
                             p = (f - 1) / max(1, imp_f - 1)
                             obj.location = (lx0, ly, lz0 - (lz0 - lz1) * (p * p))
@@ -689,10 +690,17 @@ def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
                             obj.location = (lx0, ly, 12.0)
                         else:
                             p = _smoothstep(float(imp_f), float(min(tf, imp_f + 18)), float(f))
-                            obj.location = (lx0, ly, lz0 - 0.14 * p if is_shards else lz0)
+                            obj.location = (lx0, ly, lz0 - 0.14 * p if drift_on_impact else lz0)
                             sc = 0.78 + 0.34 * p
                             obj.scale = (sc, 1.0, sc)
                             obj.keyframe_insert("scale", frame=f)
+                    obj.keyframe_insert("location", frame=f)
+                    obj.keyframe_insert("rotation_euler", frame=f)
+            else:
+                for f in range(1, tf + 1, 2):
+                    p = _smoothstep(1.0, float(max(2, tf)), float(f))
+                    obj.location = (lx0 + (lx1 - lx0) * p, ly, lz0 + (lz1 - lz0) * p)
+                    obj.rotation_euler = (0.0, math.radians(rot0 + (rot1 - rot0) * p), 0.0)
                     obj.keyframe_insert("location", frame=f)
                     obj.keyframe_insert("rotation_euler", frame=f)
 
@@ -939,17 +947,6 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                 j = 1.0 + 0.025 * math.sin(f * 1.6)
                 sp_obj.scale = (j, 1.0, j)
                 sp_obj.keyframe_insert("scale", frame=f)
-        elif fg_tag == "rewind_seal_flash":
-            seal_p = os.path.join(V3_DIR, "rewind_clock_seal.png")
-            if os.path.isfile(seal_p):
-                seal = make_plane("FG_RewindSeal", seal_p, 1.75, 1.75, loc=(cm_x, fg_y - 0.1, cm_z), alpha_mult=0.72)
-                for f in range(1, tf + 1, 2):
-                    p = (f - 1) / max(1, tf - 1)
-                    seal.rotation_euler = (0.0, math.radians(-280.0 * p), 0.0)
-                    sc = 0.75 + 0.65 * p
-                    seal.scale = (sc, 1.0, sc)
-                    seal.keyframe_insert("rotation_euler", frame=f)
-                    seal.keyframe_insert("scale", frame=f)
         elif fg_tag == "tbc_cliffhanger_en":
             make_plane("FG_Shock", os.path.join(COMMON_SPR, "shock_lines_fg.png"), 3.25, 1.84, loc=(cm_x, fg_y - 0.05, cm_z), alpha_mult=0.55)
             tbc = make_plane("FG_TBC", os.path.join(COMMON_SPR, "to_be_continued_en_fg.png"), 3.10, 1.75, loc=(cm_x, fg_y - 0.15, cm_z))

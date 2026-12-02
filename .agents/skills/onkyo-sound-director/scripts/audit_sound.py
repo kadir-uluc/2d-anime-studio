@@ -2,7 +2,7 @@
 """
 Onkyō Kantoku (Ses Yönetmeni) — Bölüm Ses, Kadro ve vocal_direction Denetim Betiği.
 Kullanım:
-  python3 audit_sound.py projects/son_dugun_cani/scenes/EP02_V6_2_EN.json --audio-dir projects/son_dugun_cani/audio/ep02_v6_en
+  python3 audit_sound.py projects/<series_slug>/scenes/EP01.json --audio-dir projects/<series_slug>/audio/ep01
 """
 import argparse
 import json

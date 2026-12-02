@@ -17,13 +17,13 @@ Her bölümde çizim stilinin, kostüm/yüz devamlılığının ve tüm görsel 
    python3 ".agents/skills/bijutsu-art-director/scripts/audit_assets.py" "<bolum_json_yolu>"
    ```
    Betik şu kontrolleri yapar:
-   * **Arka Planlar (`assets/environments/*.jpg`):** JSON'daki her `background` dosyasının diskte var olduğunu doğrular.
+   * **Arka Planlar (`assets/environments/*.png|jpg`):** JSON'daki her `background` dosyasının diskte var olduğunu doğrular.
    * **Karakter Rig Katmanları (`assets/v3_rig/`):** Her karakterin `torso`, `head_neutral`, `head_mid`, `head_open`, `head_blink`, `head_half_blink` ve istenen duygu (`shock`, `angry`, `smirk`, `tearful`) sprite'ları ile `arm_prop` dosyalarını kontrol eder.
-   * **Yakın Plan Insert & Başlık Kartları (`assets/v6_rig/`):** `INSERT_*` / `TITLE_*` planlarının `INSERT_MAP` ve diskteki PNG/JPG dosyalarıyla eşleştiğini doğrular.
+   * **Yakın Plan Insert & Başlık Kartları (`assets/v6_rig/`):** `INSERT_*` / `TITLE_*` planlarının `project_config.json` (`inserts` / `title_cards`) ve diskteki PNG/JPG dosyalarıyla eşleştiğini doğrular.
    * **Ön Plan OTS Katmanları:** `ots_*` ve `fg_*` katmanlarının varlığını ve kara listedeki uçan mobilya olmadığını kontrol eder.
 
 2. **Yeni Varlık / Karakter / Mekân Tasarım Kuralları:**
-   * Yeni çizimler mutlaka bölüm JSON'undaki `master_character_sheets` tariflerine %100 sadık kalır (saç rengi, göz rengi, kıyafet, Zaman Mührü detayı).
+   * Yeni çizimler mutlaka bölüm JSON'undaki `master_character_sheets` ve projenin karakter tasarım rehberindeki tariflere %100 sadık kalır (saç rengi, göz rengi, kıyafet, yaş/dönem farkları ve imza aksesuarlar).
    * Arka planlar karakter içermeyen temiz `16:9` anime mimari arka planlar olarak üretilir (mobilyalar perspektife oturur, havada uçan kesme masa çizilmez).
    * Yeni insert planları tam çerçeve (`full-bleed 16:9`, beyaz kenarlıksız) olarak hazırlanır.
    * **Odak Noktası (`Focal Point`):** Uzak/genel planlarda arka planı aşırı yoğun ve kalın çizgilerle çizip karakteri kaybetme; arka plan çizgilerini ince ve yumuşak, karakter dış hatlarını (`lineart`) belirgin tutarak izleyici gözünü doğrudan karaktere yönlendir.

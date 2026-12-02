@@ -76,7 +76,7 @@ Bu komut `projects/benim_dizim/` altında tüm alt klasörleri, `project_config.
    * `<cid>_torso.png` (Sadece gövde + boyun kökü; arka plan şeffaf)
    * `<cid>_head_neutral.png`, `<cid>_head_mid.png`, `<cid>_head_open.png`, `<cid>_head_blink.png`, `<cid>_head_half_blink.png`
    * İsteğe bağlı ifadeler (motor diskte gördüğünü otomatik yükler): `angry.png`, `shock.png`, `sad.png`, `tearful.png`, `smirk.png`, `eye_dart.png`
-3. **Insert ve Başlık Kartları (`assets/v6_rig/`):** Yakın plan insert veya bölüm açılış kartı görselleri. Katmanlı hareketli insert'ler (`ring_slam`, `glass_shatter` vb.) gerekiyorsa `project_config.json` içindeki `inserts` bölümüne tanımlanır.
+3. **Insert ve Başlık Kartları (`assets/v6_rig/`):** Yakın plan insert veya bölüm açılış kartı görselleri. Katmanlı hareketli insert'ler (`drop_impact`, `burst_reveal` vb.) gerekiyorsa `project_config.json` içindeki `inserts` bölümüne tanımlanır.
 
 ### Adım 3 — 4 Katmanlı Senaryo Paketi ve 6 Modüllü Sahne Mimarisi
 Yeni seri üretiminde tüm bölümler standart **4 Katmanlı Paket** üzerinden hazırlanır (`create_project.py` otomatik şablonları üretir):
@@ -175,26 +175,7 @@ Kontrol hedefleri: `av_drift_sec` değerinin `0.0` (veya `< 0.05s`) olması, ses
 
 ---
 
-## 7. Mevcut Projeye (`son_dugun_cani` Bölüm 2) Kaldığı Yerden Devam Etme
-
-Bölüm 2 için `L01.wav..L25.wav` zaten önbellekte hazırdır. Kalan `L26–L55` (4 batch) ve ardından tam render için:
-
-```bash
-# 1) Kalan 30 repliği seslendir (4 TTS isteği)
-python3 engine/tts_synthesizer.py projects/son_dugun_cani/scenes/EP02_V7_2_EN.json
-
-# 2) Ses denetimini doğrula
-python3 .agents/skills/onkyo-sound-director/scripts/audit_sound.py \
-  projects/son_dugun_cani/scenes/EP02_V7_2_EN.json \
-  --audio-dir projects/son_dugun_cani/audio/ep02_v7_2_en
-
-# 3) Bölüm 2 16:9 Master + 3x 9:16 Shorts üret
-python3 engine/pipeline.py projects/son_dugun_cani/scenes/EP02_V7_2_EN.json --workers 6
-```
-
----
-
-## 8. Sık Karşılaşılan Hatalar ve Çözümleri
+## 7. Sık Karşılaşılan Hatalar ve Çözümleri
 
 * **`429 RESOURCE_EXHAUSTED (per day / RPD)`:** Free-tier günlük TTS isteği (`10 istek/gün`) dolmuştur. Aynı modelle devam etmek için sıfırlanma saatini (`11:00 TRT`) bekleyip `tts_synthesizer.py` komutunu yeniden çalıştırın (mevcut `.wav` dosyalarını tekrar üretmez).
 * **`[Sakkan_COC] Missing torso for <cid>`:** `projects/<slug>/assets/v3_rig/<cid>_torso.png` dosyası eksik veya adı yanlış yazılmış demektir.

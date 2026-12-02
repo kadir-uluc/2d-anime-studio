@@ -1,5 +1,5 @@
 """
-v7.1 Reusable 2D Anime Puppet Rig Preparation Utilities:
+v7.2 Reusable 2D Anime Puppet Rig Preparation Utilities:
 - `chroma_key_green`: Clean green-spill-suppressed RGBA sprite extraction.
 - `slice_head_and_torso`: Splits full RGBA character sprites into articulated `<char>_torso.png` + `<char>_head_<state>.png`.
 - `shift_eye_pupils`: Generates authentic `eye_dart` head variants by shifting iris/pupil coordinates smoothly.
