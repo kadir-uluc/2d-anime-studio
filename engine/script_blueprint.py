@@ -696,18 +696,22 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     },
                 })
 
-        # Allocate non-dialogue [MM:SS - MM:SS] duration across Opening + Action Beats so scene matches target runtime
+        # Scene [MM:SS - MM:SS] is the timing authority: extend the scene's own silent action/opening shot to match
+        # without inventing synthetic insert shots, and report any significant dialogue-to-timestamp gap as a warning.
         target_sc_dur = float(sc.get("duration_sec", 0.0))
         dlg_dur_sum = sum(float(s["duration_sec"]) for s in dlg_shots)
-        rem_s = max(2.4, target_sc_dur - dlg_dur_sum) if target_sc_dur > 0 else 2.4
-
-        open_dur = round(min(6.0, max(2.4, rem_s * 0.25 if rem_s > 8.0 else rem_s)), 2)
-        left_s = round(max(0.0, rem_s - open_dur), 2)
+        rem_s = round(max(2.4, target_sc_dur - dlg_dur_sum), 2) if target_sc_dur > 0 else 2.4
+        if target_sc_dur > 0 and (target_sc_dur - dlg_dur_sum) > 6.0:
+            compile_warnings.append({
+                "scene": sc["scene_no"],
+                "type": "silent_action_extended",
+                "msg": f"Scene {sc['scene_no']} has {dlg_dur_sum:.1f}s dialogue vs {target_sc_dur:.1f}s [MM:SS - MM:SS]; silent action shot extended to {rem_s:.1f}s.",
+            })
 
         shots.append({
             "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_OPEN",
             "sequence_quarter": sc["quarter"],
-            "duration_sec": open_dur,
+            "duration_sec": rem_s,
             "shorts_hook_clip": export_shorts and sc["quarter"] == "Q1",
             "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else "",
             "_director_note": f"{sc.get('sequence') or sc['quarter']} Bridge: {sc['cinematography']} | Palette: {sc['palette']}",
@@ -716,65 +720,20 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             "lighting_mood": mood,
             "ost_cue": ost_cue,
             "ambience_profile": amb_prof,
-            "audio_vacuum": False,
+            "audio_vacuum": has_vacuum and (not dlg_shots),
             "camera_style": cam_style_sc,
             "camera_angle": cam_angle_sc,
             "camera_motion": cam_motion_sc,
-            "impact_frame": False,
+            "impact_frame": any(k in action_summary.lower() for k in ("bang", "crash", "slam", "crack", "lightning")),
             "visual_focus": "architecture_transition",
             "prop_state": "default",
             "characters_in_frame": {"foreground": "none", "midground": [], "background": bg_asset},
             "staging_and_interaction": action_summary,
             "character_states": [],
             "sfx": sfx if sfx != "none" else ("city_wind" if "EXT" in sc["int_ext"].upper() else "none"),
-            "audio_ref": f"TRANSITION_S{sc['scene_no']}",
+            "audio_ref": f"SILENT_S{sc['scene_no']}" if (has_vacuum and not dlg_shots) else f"TRANSITION_S{sc['scene_no']}",
             "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
         })
-
-        # Interleave action/atmosphere beats if scene has remaining timestamp budget
-        action_sentences = [ln.strip() for ln in sc["actions"] if ln.strip()] or [action_summary]
-        beat_styles = ["medium_shot", "close_up", "establishing_wide", "extreme_close_up" if has_vacuum else "two_shot"]
-        beat_angles = [cam_angle_sc if cam_angle_sc != "eye_level" else "eye_level", "low_angle", "high_angle", "eye_level"]
-        beat_motions = [cam_motion_sc if cam_motion_sc != "auto" else "track_in", "track_back", "tilt_up", "auto"]
-        act_idx = 1
-        while left_s >= 1.5:
-            b_dur = round(min(6.0, left_s) if left_s <= 7.5 else 5.0, 2)
-            left_s = round(left_s - b_dur, 2)
-            sent = action_sentences[(act_idx - 1) % len(action_sentences)]
-            b_st, b_ang, b_mot, _ = parse_camera_directives(
-                sent, default_style=beat_styles[(act_idx - 1) % len(beat_styles)]
-            )
-            if b_ang == "eye_level":
-                b_ang = beat_angles[(act_idx - 1) % len(beat_angles)]
-            if b_mot == "auto":
-                b_mot = beat_motions[(act_idx - 1) % len(beat_motions)]
-            is_vac_beat = has_vacuum and (not dlg_shots) and (left_s < 1.5)
-            shots.append({
-                "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_ACT{act_idx:02d}",
-                "sequence_quarter": sc["quarter"],
-                "duration_sec": b_dur,
-                "shorts_hook_clip": False,
-                "shorts_clip_id": "",
-                "_director_note": f"Timestamp action beat ({sc['start_s']:.0f}s-{sc['end_s']:.0f}s)",
-                "location_preset": loc_slug,
-                "lighting_mood": mood,
-                "ost_cue": ost_cue,
-                "ambience_profile": amb_prof,
-                "audio_vacuum": is_vac_beat,
-                "camera_style": b_st,
-                "camera_angle": b_ang,
-                "camera_motion": b_mot,
-                "impact_frame": any(k in sent.lower() for k in ("bang", "crash", "slam", "crack", "lightning")),
-                "visual_focus": "shared_prop" if any(k in sent.lower() for k in ("music box", "cog", "gear", "gun", "knife")) else "architecture_transition",
-                "prop_state": "default",
-                "characters_in_frame": {"foreground": "none", "midground": mid_cast[:1] if (mid_cast and act_idx % 2 == 0) else [], "background": bg_asset},
-                "staging_and_interaction": sent,
-                "character_states": [{"character": mid_cast[0], "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": False, "micro_loops": ["breathing"]}] if (mid_cast and act_idx % 2 == 0) else [],
-                "sfx": _infer_sfx(sc["audio"], [sent]),
-                "audio_ref": f"SILENT_ACT_{sc['scene_no']}_{act_idx:02d}" if is_vac_beat else f"TRANSITION_S{sc['scene_no']}_A{act_idx:02d}",
-                "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
-            })
-            act_idx += 1
 
         shots.extend(dlg_shots)
 

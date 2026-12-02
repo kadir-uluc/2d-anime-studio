@@ -11,6 +11,11 @@ import re
 import subprocess
 import sys
 
+ENGINE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "engine"))
+if ENGINE_DIR not in sys.path:
+    sys.path.insert(0, ENGINE_DIR)
+from studio_config import load_project_config, resolve_audio_mastering_spec, resolve_project_dir  # noqa: E402
+
 FFMPEG = "/opt/local/bin/ffmpeg" if os.path.exists("/opt/local/bin/ffmpeg") else "ffmpeg"
 FFPROBE = "/opt/local/bin/ffprobe" if os.path.exists("/opt/local/bin/ffprobe") else "ffprobe"
 
@@ -25,7 +30,8 @@ def main():
     ap.add_argument("--out-dir", required=True, help="Çıkarılacak PNG karelerin klasörü")
     ap.add_argument("--frames", type=int, default=8, help="Çıkarılacak kare sayısı (varsayılan: 8)")
     ap.add_argument("--manifest", help="Opsiyonel *_manifest.json (hedef aspect_ratio ve bilinçli audio_vacuum pencerelerini doğrular)")
-    ap.add_argument("--target-lufs", type=float, default=None, help="Beklenen hedef LUFS (varsayılan: manifesto/proje veya -24.0)")
+    ap.add_argument("--project", help="Opsiyonel proje klasörü (project_config.json audio_mastering hedefi için)")
+    ap.add_argument("--target-lufs", type=float, default=None, help="Beklenen hedef LUFS (varsayılan: project_config.json)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.video):
@@ -35,7 +41,17 @@ def main():
     vacuum_windows = []
     dialogue_moments = []
     expected_canvas = None
-    target_lufs = args.target_lufs if args.target_lufs is not None else -24.0
+    audio_spec = {"target_lufs": -24.0, "lufs_tol": 1.5, "true_peak_max": -1.5}
+    try:
+        proj_dir = resolve_project_dir(episode_json=args.manifest or args.video, project_dir=args.project)
+        audio_spec = resolve_audio_mastering_spec(load_project_config(proj_dir))
+    except Exception:
+        pass
+
+    target_lufs = args.target_lufs if args.target_lufs is not None else float(audio_spec["target_lufs"])
+    lufs_tol = float(audio_spec.get("lufs_tol", 1.5))
+    tp_max = float(audio_spec.get("true_peak_max", -1.5))
+
     if args.manifest and os.path.isfile(args.manifest):
         with open(args.manifest, encoding="utf-8") as mf:
             mdata = json.load(mf)
@@ -131,8 +147,8 @@ def main():
     checks = {
         "resolution": "pass" if (exp_res is None or res_str == exp_res) else "fail",
         "av_drift": "pass" if av_drift <= 0.15 else "fail",
-        "loudness_lufs": "pass" if (lufs is not None and abs(lufs - target_lufs) <= 2.5) else "fail",
-        "true_peak": "pass" if (true_peak is not None and true_peak <= -0.5) else "fail",
+        "loudness_lufs": "pass" if (lufs is not None and abs(lufs - target_lufs) <= lufs_tol) else "fail",
+        "true_peak": "pass" if (true_peak is not None and true_peak <= tp_max) else "fail",
         "black_segments": "pass" if not blacks else "fail",
         "unintended_silences": "pass" if not unintended_silences else "fail",
         "frame_extraction": "pass" if not frame_errors else "fail",

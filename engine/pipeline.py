@@ -146,9 +146,11 @@ def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict, char_specs: di
                 coc_fixes += 1
             if "micro_gesture" not in cs:
                 app_info = cs.get("appearance") or cfg.get("characters", {}).get(cid.split("@")[0], {}).get("appearance", {})
+                stage_low = (sh.get("staging_and_interaction", "") + " " + sh.get("_director_note", "")).lower()
+                scene_averts = any(k in stage_low for k in ("looks away", "avoids eye", "evasive", "avert gaze", "staring at his boots"))
                 if "<sigh>" in tts_t or "<whispers>" in tts_t:
                     cs["micro_gesture"] = "subtle_sigh"
-                elif cs.get("lip_sync") and app_info.get("avert_gaze") and not app_info.get("unblinking"):
+                elif cs.get("lip_sync") and (app_info.get("avert_gaze") or scene_averts) and not app_info.get("unblinking"):
                     cs["micro_gesture"] = "avert_gaze_pre_speech"
 
         cstyle = sh.get("camera_style", "")
@@ -783,17 +785,23 @@ def produce_episode(
     audio_spec = resolve_audio_mastering_spec(cfg)
     target_lufs = audio_spec["target_lufs"]
     if audio_spec["preserve_dynamic_range"]:
-        # OST Bible Sec. 5: Broadcast dialogue anchor at -24 LKFS (+/-1) with 30 dB+ uncompressed dynamic range.
-        # Avoid loudnorm LRA=11 on the final mix so quiet whispers (25 dB) and impact peaks (105 dB) keep full theatrical swing;
-        # instead anchor the dialogue stem to target_lufs (-24 LKFS) and protect peaks with a transparent true-peak limiter.
+        # Measure integrated loudness of the dialogue stem so we can anchor it linearly to target_lufs (-24 LKFS)
+        # with ZERO LRA compression, preserving the full 30 dB+ theatrical dynamic range from OST Bible Sec. 5.
+        probe_lufs = subprocess.run(
+            [FFMPEG, "-i", sp_wav, "-af", "ebur128=peak=true", "-f", "null", "-"],
+            capture_output=True, text=True,
+        )
+        m_i = re.findall(r"Integrated loudness:[\s\S]*?I:\s*([-\d.]+)\s*LUFS", probe_lufs.stderr)
+        sp_lufs = float(m_i[-1]) if m_i else target_lufs
+        gain_db = max(-18.0, min(18.0, target_lufs - sp_lufs))
         master_filter = (
             f"[0:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,highpass=f=85,"
-            f"loudnorm=I={target_lufs:.1f}:TP=-2.0:LRA=20,asplit=2[sp_sc][sp_mix];"
+            f"volume={gain_db:.2f}dB,asplit=2[sp_sc][sp_mix];"
             "[1:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,atrim=0:" + f"{total_dur:.3f},volume=0.22[bgm_raw];"
             "[bgm_raw][sp_sc]sidechaincompress=threshold=0.012:ratio=5:attack=25:release=380[bgm_ducked];"
             "[2:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,volume=0.82[sfx];"
             "[sp_mix][bgm_ducked][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-            f"apad=whole_dur={total_dur + 3.5:.3f},alimiter=limit=-1.5dB:level=false,"
+            f"apad=whole_dur={total_dur + 3.5:.3f},alimiter=limit={audio_spec['true_peak_max']:.1f}dB:level=false,"
             f"aresample=44100,atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
         )
     else:
@@ -803,7 +811,7 @@ def produce_episode(
             "[bgm_raw][sp_sc]sidechaincompress=threshold=0.015:ratio=5:attack=25:release=380[bgm_ducked];"
             "[2:a]aformat=sample_fmts=flt:sample_rates=44100:channel_layouts=mono,volume=0.78[sfx];"
             "[sp_mix][bgm_ducked][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-            f"apad=whole_dur={total_dur + 3.5:.3f},loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11,"
+            f"apad=whole_dur={total_dur + 3.5:.3f},alimiter=limit={audio_spec['true_peak_max']:.1f}dB:level=false,"
             f"aresample=44100,atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
         )
 

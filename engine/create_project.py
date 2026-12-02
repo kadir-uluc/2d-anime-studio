@@ -328,6 +328,12 @@ def create_project(
         "letterbox": canvas["letterbox_239"],
         "export_shorts": canvas["export_shorts"],
         "episode_duration_sec": ep_dur_sec,
+        "audio_mastering": {
+            "target_lufs": -24.0,
+            "lufs_tol": 1.5,
+            "true_peak_max": -1.5,
+            "preserve_dynamic_range": True,
+        },
         "design_docs": design_docs_cfg,
         "paths": {
             "environments": "assets/environments",

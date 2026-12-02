@@ -306,11 +306,11 @@ def resolve_audio_mastering_spec(cfg: dict) -> dict:
                     "source": os.path.basename(ost_p),
                 }
     return {
-        "target_lufs": -14.0,
+        "target_lufs": -24.0,
         "lufs_tol": 1.5,
-        "true_peak_max": -0.5,
-        "preserve_dynamic_range": False,
-        "source": "studio_default",
+        "true_peak_max": -1.5,
+        "preserve_dynamic_range": True,
+        "source": "ost_bible_default",
     }
 
 
