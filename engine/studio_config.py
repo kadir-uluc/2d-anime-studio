@@ -168,10 +168,149 @@ def load_project_config(proj_dir: str) -> dict:
         "ost_mood_map": raw.get("ost_mood_map", {}),
         "ost_cues": raw.get("ost_cues", {}),
         "ost_prompts": raw.get("ost_prompts", {}),
+        "audio_mastering": raw.get("audio_mastering", {}),
         "default_bgm": raw.get("default_bgm", "default_bgm"),
         "blacklisted_fg_tags": raw.get("blacklisted_fg_tags", []),
         "tts": tts_cfg,
         "_config_path": cfg_path if os.path.isfile(cfg_path) else None,
+    }
+
+
+def _mmss_sec(txt: str) -> float:
+    m, s = txt.strip().split(":", 1)
+    return int(m) * 60.0 + int(s)
+
+
+def parse_ost_cue_sheet(ost_md_path: str) -> tuple:
+    """Parses `| Ep | Cue Title | Timestamp | Instrumentation | ... |` and Leitmotif sections from OST Guide."""
+    if not ost_md_path or not os.path.isfile(ost_md_path):
+        return {}, {}
+    with open(ost_md_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    cues_by_ep = {}
+    row_re = re.compile(
+        r"^\|\s*\*{0,2}(?P<ep>\d{1,2})\*{0,2}\s*\|\s*\*?(?P<title>[^|*]+?)\*?\s*\|\s*"
+        r"(?P<t0>\d{1,2}:\d{2})\s*[–-]\s*(?P<t1>\d{1,2}:\d{2})\s*\|\s*(?P<inst>[^|]+?)\|"
+    )
+    for ln in lines:
+        m = row_re.match(ln.strip())
+        if not m:
+            continue
+        ep_code = f"EP{int(m.group('ep')):02d}"
+        title = m.group("title").strip()
+        cue_slug = "cue_" + re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
+        cues_by_ep.setdefault(ep_code, []).append({
+            "title": title,
+            "cue": cue_slug,
+            "start_s": _mmss_sec(m.group("t0")),
+            "end_s": _mmss_sec(m.group("t1")),
+            "instrumentation": m.group("inst").strip(),
+        })
+
+    prompts = {}
+    cur_key = None
+    cur_parts = []
+    for ln in lines:
+        m_lm = re.match(r'^#{2,5}\s*LEITMOTIF\s+\d+\s*:\s*"([^"]+)"', ln.strip(), re.IGNORECASE)
+        if m_lm:
+            if cur_key and cur_parts:
+                prompts[cur_key] = "Instrumental anime score, " + " ".join(cur_parts)[:360]
+            cur_key = "ost_" + re.sub(r"[^a-z0-9]+", "_", m_lm.group(1).lower().strip()).strip("_")
+            cur_parts = []
+        elif cur_key:
+            if ln.strip().startswith("---"):
+                if cur_parts:
+                    prompts[cur_key] = "Instrumental anime score, " + " ".join(cur_parts)[:360]
+                cur_key = None
+                cur_parts = []
+            elif any(k in ln.lower() for k in ("key signature", "lead instrumentation", "emotional core")):
+                cur_parts.append(re.sub(r"[*_`]", "", ln.split(":", 1)[-1]).strip())
+    if cur_key and cur_parts:
+        prompts[cur_key] = "Instrumental anime score, " + " ".join(cur_parts)[:360]
+
+    return cues_by_ep, prompts
+
+
+def parse_character_bible(char_md_path: str) -> dict:
+    """Extracts eye_color, scar, wardrobe, props, and gaze behavior per character from Character Bible."""
+    if not char_md_path or not os.path.isfile(char_md_path):
+        return {}
+    with open(char_md_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    specs = {}
+    cur_cid = None
+    for idx, ln in enumerate(lines):
+        s = ln.strip()
+        if set(s) == {"="} and idx + 1 < len(lines):
+            hdr = lines[idx + 1].strip()
+            if hdr and not set(hdr) == {"="}:
+                first_tok = re.split(r"[\s(]+", hdr)[0].lower()
+                if first_tok and first_tok.isalpha():
+                    cur_cid = first_tok
+                    specs.setdefault(cur_cid, {
+                        "eye_color": "",
+                        "scar": "",
+                        "wardrobe": "",
+                        "props": [],
+                        "avert_gaze": False,
+                        "unblinking": False,
+                    })
+            continue
+        if not cur_cid:
+            continue
+        low = s.lower()
+        clean = re.sub(r"[*`]", "", s)
+        if "eyes:" in low:
+            specs[cur_cid]["eye_color"] = clean.split("Eyes:", 1)[-1].strip()
+        elif "anchor scar:" in low or "scar:" in low:
+            specs[cur_cid]["scar"] = clean.split(":", 1)[-1].strip()
+        elif "wardrobe:" in low:
+            specs[cur_cid]["wardrobe"] = clean.split("Wardrobe:", 1)[-1].strip()
+        elif any(k in low for k in ("visual motifs", "music box", "choker", "brass gear", "tweezers", "hunting knife")):
+            val = clean.split(":", 1)[-1].strip()
+            if val and val not in specs[cur_cid]["props"]:
+                specs[cur_cid]["props"].append(val[:120])
+        if "rarely maintains eye contact" in low or "evasive" in low:
+            specs[cur_cid]["avert_gaze"] = True
+        if "unblinking" in low or "absolute stillness" in low:
+            specs[cur_cid]["unblinking"] = True
+    return specs
+
+
+def resolve_audio_mastering_spec(cfg: dict) -> dict:
+    """Resolves dialogue anchor LKFS and dynamic range from project_config or OST Guide."""
+    am = dict(cfg.get("audio_mastering") or {})
+    if "target_lufs" in am:
+        return {
+            "target_lufs": float(am["target_lufs"]),
+            "lufs_tol": float(am.get("lufs_tol", 1.5)),
+            "true_peak_max": float(am.get("true_peak_max", -1.5)),
+            "preserve_dynamic_range": bool(am.get("preserve_dynamic_range", float(am["target_lufs"]) <= -20.0)),
+            "source": "project_config.audio_mastering",
+        }
+    proj_dir = cfg.get("paths", {}).get("project_dir")
+    ost_rel = (cfg.get("design_docs") or {}).get("ost_guide", "docs/3_OST_GUIDE.md")
+    if proj_dir:
+        ost_p = _abs_in_proj(proj_dir, ost_rel)
+        if os.path.isfile(ost_p):
+            txt = open(ost_p, encoding="utf-8").read()
+            m_lkfs = re.search(r"(-24)\s*(?:LKFS|LUFS)", txt, re.IGNORECASE)
+            if m_lkfs:
+                return {
+                    "target_lufs": -24.0,
+                    "lufs_tol": 1.5,
+                    "true_peak_max": -1.5,
+                    "preserve_dynamic_range": True,
+                    "source": os.path.basename(ost_p),
+                }
+    return {
+        "target_lufs": -14.0,
+        "lufs_tol": 1.5,
+        "true_peak_max": -0.5,
+        "preserve_dynamic_range": False,
+        "source": "studio_default",
     }
 
 
@@ -236,6 +375,8 @@ def discover_character_specs(cfg: dict) -> dict:
                 if fn.startswith(prefix) and fn.endswith(".png"):
                     st_name = fn[len(prefix) : -len(".png")]
                     states.setdefault(st_name, os.path.join(v3_dir, fn))
+        if "neutral" in states:
+            states = {"neutral": states["neutral"], **{k: v for k, v in states.items() if k != "neutral"}}
 
         return {
             "w": w,

@@ -23,7 +23,13 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from studio_config import load_project_config, resolve_canonical_voices, resolve_project_dir  # noqa: E402
+from studio_config import (  # noqa: E402
+    load_project_config,
+    parse_character_bible,
+    parse_ost_cue_sheet,
+    resolve_canonical_voices,
+    resolve_project_dir,
+)
 
 SCENE_RE = re.compile(
     r"^(?:#{1,6}\s*)?SCENE\s+(?P<no>[A-Za-z0-9_.-]+)\s*/\s*(?P<ie>INT/EXT|INT\.?\s*&\s*EXT\.?|INT|EXT)\s*[.\-]\s*"
@@ -44,12 +50,25 @@ UNOBSERVABLE_PATTERNS = [
 ]
 
 PALETTE_TO_MOOD = [
-    (("rain", "blue", "storm", "cobalt", "downpour", "gale", "mud"), "rainy_blue"),
-    (("emerald", "obsidian", "chiaroscuro", "crimson", "shadow", "neon", "high-contrast", "inferno", "boiler"), "dramatic_rim"),
-    (("amber", "gold", "golden", "candle", "warm", "sunset", "sepia", "copper"), "golden_bokeh"),
+    (("amber", "gold", "golden", "candle", "warm", "sunset", "sepia", "copper", "incandescent", "oil lamp"), "golden_bokeh"),
+    (("emerald", "obsidian", "chiaroscuro", "crimson", "shadow", "neon", "high-contrast", "inferno", "boiler", "red alert"), "dramatic_rim"),
+    (("fluorescent", "sickly", "interrogation", "clinical", "silver", "ice", "cold", "glamour", "steel", "limestone", "graphite"), "cold_glamour"),
     (("morning", "sun", "sunlight", "dawn", "daylight"), "morning_sun"),
-    (("silver", "ice", "cold", "clinical", "glamour", "steel", "limestone", "graphite"), "cold_glamour"),
+    (("rain", "blue", "storm", "cobalt", "downpour", "gale", "mud", "drizzle", "torrential"), "rainy_blue"),
 ]
+
+VACUUM_KEYWORDS = (
+    "dead silent",
+    "audio vacuum",
+    "goes silent",
+    "sound drops out",
+    "thump... thump",
+    "empty coffin",
+    "hollow coffin",
+    "frozen gaze",
+    "silence tells",
+    "heartbeat vacuum",
+)
 
 
 def _mmss_to_sec(s: str) -> float:
@@ -57,14 +76,72 @@ def _mmss_to_sec(s: str) -> float:
     return int(m) * 60.0 + int(sec)
 
 
-def _infer_lighting_mood(cine_line: str, palette_line: str, time_str: str) -> str:
-    txt = f"{cine_line} {palette_line} {time_str}".lower()
+def _infer_lighting_mood(cine_line: str, palette_line: str, time_str: str, action_blob: str = "", ep_palette: str = "") -> str:
+    # Prioritize scene-specific lighting/atmosphere text BEFORE episode-wide fallback palette
+    scene_txt = f"{cine_line} {palette_line} {action_blob} {time_str}".lower()
     for keys, mood in PALETTE_TO_MOOD:
-        if any(k in txt for k in keys):
+        if any(k in scene_txt for k in keys):
             return mood
-    if "day" in txt or "morning" in txt:
+    ep_txt = ep_palette.lower()
+    for keys, mood in PALETTE_TO_MOOD:
+        if any(k in ep_txt for k in keys):
+            return mood
+    if "day" in scene_txt or "morning" in scene_txt:
         return "morning_sun"
     return "luxury_night"
+
+
+def parse_camera_directives(text: str, default_style: str = "medium_shot") -> tuple:
+    """Parses camera style, angle, and motion cues from prose/cinematography lines."""
+    low = (text or "").lower()
+    style = default_style
+    angle = "eye_level"
+    motion = "auto"
+    matched = False
+
+    if "crane" in low or "vinç" in low:
+        style = "establishing_wide"
+        motion = "crane_down" if any(k in low for k in ("descend", "down", "into", "belly")) else "crane_up"
+        matched = True
+    if any(k in low for k in ("macro", "extreme close", "ultra-close", "ecu")):
+        style = "extreme_close_up"
+        motion = "push_in"
+        matched = True
+    elif any(k in low for k in ("over-the-shoulder", "over the shoulder", "ots")):
+        style = "over_the_shoulder"
+        matched = True
+    elif any(k in low for k in ("close-up", "close up")):
+        style = "close_up"
+        matched = True
+    elif any(k in low for k in ("wide shot", "wide ", "establishing", "sweeping", "panoramic")):
+        style = "establishing_wide"
+        matched = True
+
+    if any(k in low for k in ("low angle", "low-angle", "tilting up", "tilt up", "looming", "towering")):
+        angle = "low_angle"
+        matched = True
+    elif any(k in low for k in ("high angle", "high-angle", "tilting down", "tilt down", "looking down", "from above")):
+        angle = "high_angle"
+        matched = True
+    elif "dutch" in low:
+        angle = "dutch_angle"
+        matched = True
+
+    if any(k in low for k in ("tilt up", "tilting up")):
+        motion = "tilt_up"
+        matched = True
+    elif any(k in low for k in ("tilt down", "tilting down")):
+        motion = "tilt_down"
+        matched = True
+    elif any(k in low for k in ("track back", "pull back", "pulling back")):
+        motion = "track_back"
+        matched = True
+    elif any(k in low for k in ("track", "push in", "push-in", "zoom in", "darts", "sweeping")):
+        if motion == "auto":
+            motion = "track_in"
+        matched = True
+
+    return style, angle, motion, matched
 
 
 def _infer_sfx(audio_line: str, action_lines: list) -> str:
@@ -155,8 +232,7 @@ def parse_shooting_script(md_path: str, target_ep: str = None) -> dict:
 
     def flush_cur():
         if cur is not None:
-            if not cur["palette"] and ep_palette:
-                cur["palette"] = ep_palette
+            cur["has_explicit_palette"] = bool(cur["palette"])
             if not cur["audio"] and ep_audio_tex:
                 cur["audio"] = ep_audio_tex
             scenes.append(cur)
@@ -426,9 +502,8 @@ def _infer_ambience_profile(audio_line: str, action_lines: list, mood: str, int_
     return "room_quiet"
 
 
-def _resolve_ost_cue_for_scene(ep_code: str, sc: dict, cfg: dict) -> str:
+def _resolve_ost_cue_for_time(ep_code: str, mid_s: float, cfg: dict) -> str:
     cues = cfg.get("ost_cues") or {}
-    mid_s = 0.5 * (sc["start_s"] + sc["end_s"])
     if isinstance(cues, dict):
         ep_cues = cues.get(ep_code, cues.get("default", []))
         if isinstance(ep_cues, list):
@@ -445,18 +520,69 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
     char_ids = set(cfg.get("characters", {}).keys()) | set(voices.keys())
     export_shorts = bool(cfg.get("export_shorts", False))
 
+    # Auto-enrich OST cues & Character Bible appearance directly from design docs if missing in config
+    if not cfg.get("ost_cues"):
+        ost_rel = (cfg.get("design_docs") or {}).get("ost_guide", "docs/3_OST_GUIDE.md")
+        ost_p = os.path.join(proj_dir, ost_rel)
+        cues_doc, prompts_doc = parse_ost_cue_sheet(ost_p)
+        if cues_doc:
+            cfg["ost_cues"] = cues_doc
+        if prompts_doc and not cfg.get("ost_prompts"):
+            cfg["ost_prompts"] = prompts_doc
+
+    char_doc_rel = (cfg.get("design_docs") or {}).get("character_bible", "docs/2_CHARACTER_BIBLE.md")
+    char_bible_specs = parse_character_bible(os.path.join(proj_dir, char_doc_rel))
+
+    enriched_sheets = {}
+    for cid, cdata in cfg.get("characters", {}).items():
+        sheet = dict(cdata)
+        base_cid = cid.split("@")[0].lower()
+        if base_cid in char_bible_specs and "appearance" not in sheet:
+            sheet["appearance"] = char_bible_specs[base_cid]
+        enriched_sheets[cid] = sheet
+
+    def _char_appearance(cid_val: str) -> dict:
+        base_c = cid_val.split("@")[0].lower()
+        return enriched_sheets.get(cid_val, {}).get("appearance") or char_bible_specs.get(base_c, {})
+
     shots = []
+    compile_warnings = []
     line_idx = 1
 
     for sc in parsed["scenes"]:
         loc_slug = "ENV_" + re.sub(r"[^A-Z0-9]+", "_", sc["location"].upper()).strip("_")
         bg_asset = loc_slug.lower()
-        mood = _infer_lighting_mood(sc["cinematography"], sc["palette"], sc["light_time"])
+        action_summary = " ".join(sc["actions"]) if sc["actions"] else f"Establishing view of {sc['location']}."
+        mood = _infer_lighting_mood(
+            sc["cinematography"],
+            sc["palette"],
+            sc["light_time"],
+            action_blob=action_summary,
+            ep_palette=parsed.get("episode_palette", ""),
+        )
+        if not sc.get("has_explicit_palette"):
+            compile_warnings.append({
+                "scene": sc["scene_no"],
+                "type": "missing_scene_palette",
+                "msg": f"Scene {sc['scene_no']} lacks explicit Palette line; inferred '{mood}' from scene actions/time.",
+            })
+
         sfx = _infer_sfx(sc["audio"], sc["actions"])
         amb_prof = _infer_ambience_profile(sc["audio"], sc["actions"], mood, sc["int_ext"])
-        ost_cue = _resolve_ost_cue_for_scene(parsed["episode"], sc, cfg)
-        action_summary = " ".join(sc["actions"]) if sc["actions"] else f"Establishing view of {sc['location']}."
-        has_vacuum = any(k in action_summary.lower() for k in ("dead silent", "audio vacuum", "goes silent", "thump... thump"))
+        sc_mid_s = 0.5 * (sc["start_s"] + sc["end_s"])
+        ost_cue = _resolve_ost_cue_for_time(parsed["episode"], sc_mid_s, cfg)
+        has_vacuum = any(k in (action_summary + " " + sc["audio"]).lower() for k in VACUUM_KEYWORDS)
+
+        cam_style_sc, cam_angle_sc, cam_motion_sc, cam_matched = parse_camera_directives(
+            f"{sc['cinematography']} {action_summary}", default_style="establishing_wide"
+        )
+        if not cam_matched:
+            compile_warnings.append({
+                "scene": sc["scene_no"],
+                "type": "no_explicit_camera_directive",
+                "msg": f"Scene {sc['scene_no']} has no explicit camera keyword; used defaults.",
+            })
+
         sc_speakers = []
         for d in sc["dialogues"]:
             cid = d["speaker"].lower().replace(" ", "_")
@@ -464,35 +590,8 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                 sc_speakers.append(cid)
         mid_cast = [c for c in sc_speakers if not char_ids or c in char_ids][:2]
 
-        # 1. Opening Establishing Wide Transition Shot for every scene
-        shots.append({
-            "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_OPEN",
-            "sequence_quarter": sc["quarter"],
-            "duration_sec": 2.4,
-            "shorts_hook_clip": export_shorts and sc["quarter"] == "Q1",
-            "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else "",
-            "_director_note": f"{sc.get('sequence') or sc['quarter']} Bridge: {sc['cinematography']} | Palette: {sc['palette']}",
-            "location_preset": loc_slug,
-            "location_time_caption": f"{sc['location'].upper()} — {sc['light_time']}",
-            "lighting_mood": mood,
-            "ost_cue": ost_cue,
-            "ambience_profile": amb_prof,
-            "audio_vacuum": False,
-            "camera_style": "establishing_wide",
-            "camera_angle": "eye_level",
-            "camera_motion": "auto",
-            "impact_frame": False,
-            "visual_focus": "architecture_transition",
-            "prop_state": "default",
-            "characters_in_frame": {"foreground": "none", "midground": [], "background": bg_asset},
-            "staging_and_interaction": action_summary,
-            "character_states": [],
-            "sfx": sfx if sfx != "none" else ("city_wind" if "EXT" in sc["int_ext"].upper() else "none"),
-            "audio_ref": f"TRANSITION_S{sc['scene_no']}",
-            "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
-        })
-
-        # 2. Dialogue shots (split >4.5s spoken turns cleanly into _A/_B cuts)
+        # Build dialogue shots first so we know exact spoken budget vs [MM:SS - MM:SS] scene duration
+        dlg_shots = []
         for d_i, dlg in enumerate(sc["dialogues"]):
             lid = f"L{line_idx:02d}"
             line_idx += 1
@@ -502,30 +601,39 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             is_vo = dlg["is_vo"]
             other = [c for c in mid_cast if c != spk_l]
             two_pair = [spk_l, other[0]] if other else ([spk_l] if (not char_ids or spk_l in char_ids) else [])
-            states_speaker = [
-                {"character": c, "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (c == spk_l and not is_vo), "micro_loops": ["breathing"]}
-                for c in two_pair
-            ]
-            cstyle = "over_the_shoulder" if len(two_pair) == 2 else "close_up"
-            shot_vac = has_vacuum and (d_i == len(sc["dialogues"]) - 1)
+            d_style, d_angle, d_motion, _ = parse_camera_directives(
+                f"{dlg['parenthetical']} {sc['cinematography']}",
+                default_style="over_the_shoulder" if len(two_pair) == 2 else "close_up",
+            )
+            if cam_angle_sc != "eye_level" and d_angle == "eye_level":
+                d_angle = cam_angle_sc
 
+            def _mk_state(char_id, does_lip):
+                st = {
+                    "character": char_id,
+                    "pose_layer": "neutral",
+                    "emotion_start": "neutral",
+                    "emotion_end": "neutral",
+                    "lip_sync": does_lip,
+                    "micro_loops": ["breathing"],
+                }
+                app = _char_appearance(char_id)
+                if app:
+                    st["appearance"] = app
+                return st
+
+            shot_vac = has_vacuum and (d_i == len(sc["dialogues"]) - 1)
             if est_sec > 4.5 and len(dlg["text"].split()) >= 10:
                 words = dlg["text"].split()
                 half = len(words) // 2
-                sub_a = " ".join(words[:half])
-                sub_b = " ".join(words[half:])
                 for part, dur_p, sub_p, focus_p in (
-                    ("A", round(est_sec * 0.5, 2), sub_a, "speaker"),
-                    ("B", round(est_sec * 0.5, 2), sub_b, "listener_reaction" if other else "speaker"),
+                    ("A", min(4.2, max(1.6, round(est_sec * 0.5, 2))), " ".join(words[:half]), "speaker"),
+                    ("B", min(4.2, max(1.6, round(est_sec * 0.5, 2))), " ".join(words[half:]), "listener_reaction" if other else "speaker"),
                 ):
-                    st_p = [
-                        {"character": c, "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": (focus_p == "speaker" and c == spk_l and not is_vo), "micro_loops": ["breathing"]}
-                        for c in two_pair
-                    ]
-                    shots.append({
+                    dlg_shots.append({
                         "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_{lid}_{part}",
                         "sequence_quarter": sc["quarter"],
-                        "duration_sec": min(4.2, max(1.6, dur_p)),
+                        "duration_sec": dur_p,
                         "shorts_hook_clip": export_shorts and sc["quarter"] in ("Q1", "Q3"),
                         "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else ("SHORTS_02" if (export_shorts and sc["quarter"] == "Q3") else ""),
                         "_director_note": f"Audio-sync cut {part} | Subtext: {dlg['parenthetical']}",
@@ -534,15 +642,15 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                         "ost_cue": ost_cue,
                         "ambience_profile": amb_prof,
                         "audio_vacuum": shot_vac and part == "B",
-                        "camera_style": cstyle if part == "A" else ("close_up" if other else "intense_push"),
-                        "camera_angle": "eye_level",
-                        "camera_motion": "auto",
+                        "camera_style": d_style if part == "A" else ("close_up" if other else "intense_push"),
+                        "camera_angle": d_angle,
+                        "camera_motion": d_motion if part == "A" else "track_in",
                         "impact_frame": False,
                         "visual_focus": focus_p,
                         "prop_state": "default",
-                        "characters_in_frame": {"foreground": f"ots_{other[0]}_right" if (cstyle == "over_the_shoulder" and other and part == "A") else "none", "midground": two_pair, "background": bg_asset},
+                        "characters_in_frame": {"foreground": f"ots_{other[0]}_right" if (d_style == "over_the_shoulder" and other and part == "A") else "none", "midground": two_pair, "background": bg_asset},
                         "staging_and_interaction": action_summary if d_i == 0 else f"{dlg['speaker']} responds.",
-                        "character_states": st_p,
+                        "character_states": [_mk_state(c, focus_p == "speaker" and c == spk_l and not is_vo) for c in two_pair],
                         "sfx": "none",
                         "audio_ref": f"{lid}_{part}",
                         "dialogue": {
@@ -555,7 +663,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                         },
                     })
             else:
-                shots.append({
+                dlg_shots.append({
                     "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_{lid}",
                     "sequence_quarter": sc["quarter"],
                     "duration_sec": min(4.3, est_sec),
@@ -567,15 +675,15 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     "ost_cue": ost_cue,
                     "ambience_profile": amb_prof,
                     "audio_vacuum": shot_vac,
-                    "camera_style": cstyle,
-                    "camera_angle": "eye_level",
-                    "camera_motion": "auto",
+                    "camera_style": d_style,
+                    "camera_angle": d_angle,
+                    "camera_motion": d_motion,
                     "impact_frame": False,
                     "visual_focus": "speaker",
                     "prop_state": "default",
                     "characters_in_frame": {"foreground": "none", "midground": two_pair, "background": bg_asset},
                     "staging_and_interaction": action_summary if d_i == 0 else f"{dlg['speaker']} delivers line.",
-                    "character_states": states_speaker,
+                    "character_states": [_mk_state(c, c == spk_l and not is_vo) for c in two_pair],
                     "sfx": "none",
                     "audio_ref": lid,
                     "dialogue": {
@@ -588,6 +696,90 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     },
                 })
 
+        # Allocate non-dialogue [MM:SS - MM:SS] duration across Opening + Action Beats so scene matches target runtime
+        target_sc_dur = float(sc.get("duration_sec", 0.0))
+        dlg_dur_sum = sum(float(s["duration_sec"]) for s in dlg_shots)
+        rem_s = max(2.4, target_sc_dur - dlg_dur_sum) if target_sc_dur > 0 else 2.4
+
+        open_dur = round(min(6.0, max(2.4, rem_s * 0.25 if rem_s > 8.0 else rem_s)), 2)
+        left_s = round(max(0.0, rem_s - open_dur), 2)
+
+        shots.append({
+            "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_OPEN",
+            "sequence_quarter": sc["quarter"],
+            "duration_sec": open_dur,
+            "shorts_hook_clip": export_shorts and sc["quarter"] == "Q1",
+            "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else "",
+            "_director_note": f"{sc.get('sequence') or sc['quarter']} Bridge: {sc['cinematography']} | Palette: {sc['palette']}",
+            "location_preset": loc_slug,
+            "location_time_caption": f"{sc['location'].upper()} — {sc['light_time']}",
+            "lighting_mood": mood,
+            "ost_cue": ost_cue,
+            "ambience_profile": amb_prof,
+            "audio_vacuum": False,
+            "camera_style": cam_style_sc,
+            "camera_angle": cam_angle_sc,
+            "camera_motion": cam_motion_sc,
+            "impact_frame": False,
+            "visual_focus": "architecture_transition",
+            "prop_state": "default",
+            "characters_in_frame": {"foreground": "none", "midground": [], "background": bg_asset},
+            "staging_and_interaction": action_summary,
+            "character_states": [],
+            "sfx": sfx if sfx != "none" else ("city_wind" if "EXT" in sc["int_ext"].upper() else "none"),
+            "audio_ref": f"TRANSITION_S{sc['scene_no']}",
+            "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
+        })
+
+        # Interleave action/atmosphere beats if scene has remaining timestamp budget
+        action_sentences = [ln.strip() for ln in sc["actions"] if ln.strip()] or [action_summary]
+        beat_styles = ["medium_shot", "close_up", "establishing_wide", "extreme_close_up" if has_vacuum else "two_shot"]
+        beat_angles = [cam_angle_sc if cam_angle_sc != "eye_level" else "eye_level", "low_angle", "high_angle", "eye_level"]
+        beat_motions = [cam_motion_sc if cam_motion_sc != "auto" else "track_in", "track_back", "tilt_up", "auto"]
+        act_idx = 1
+        while left_s >= 1.5:
+            b_dur = round(min(6.0, left_s) if left_s <= 7.5 else 5.0, 2)
+            left_s = round(left_s - b_dur, 2)
+            sent = action_sentences[(act_idx - 1) % len(action_sentences)]
+            b_st, b_ang, b_mot, _ = parse_camera_directives(
+                sent, default_style=beat_styles[(act_idx - 1) % len(beat_styles)]
+            )
+            if b_ang == "eye_level":
+                b_ang = beat_angles[(act_idx - 1) % len(beat_angles)]
+            if b_mot == "auto":
+                b_mot = beat_motions[(act_idx - 1) % len(beat_motions)]
+            is_vac_beat = has_vacuum and (not dlg_shots) and (left_s < 1.5)
+            shots.append({
+                "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_ACT{act_idx:02d}",
+                "sequence_quarter": sc["quarter"],
+                "duration_sec": b_dur,
+                "shorts_hook_clip": False,
+                "shorts_clip_id": "",
+                "_director_note": f"Timestamp action beat ({sc['start_s']:.0f}s-{sc['end_s']:.0f}s)",
+                "location_preset": loc_slug,
+                "lighting_mood": mood,
+                "ost_cue": ost_cue,
+                "ambience_profile": amb_prof,
+                "audio_vacuum": is_vac_beat,
+                "camera_style": b_st,
+                "camera_angle": b_ang,
+                "camera_motion": b_mot,
+                "impact_frame": any(k in sent.lower() for k in ("bang", "crash", "slam", "crack", "lightning")),
+                "visual_focus": "shared_prop" if any(k in sent.lower() for k in ("music box", "cog", "gear", "gun", "knife")) else "architecture_transition",
+                "prop_state": "default",
+                "characters_in_frame": {"foreground": "none", "midground": mid_cast[:1] if (mid_cast and act_idx % 2 == 0) else [], "background": bg_asset},
+                "staging_and_interaction": sent,
+                "character_states": [{"character": mid_cast[0], "pose_layer": "neutral", "emotion_start": "neutral", "emotion_end": "neutral", "lip_sync": False, "micro_loops": ["breathing"]}] if (mid_cast and act_idx % 2 == 0) else [],
+                "sfx": _infer_sfx(sc["audio"], [sent]),
+                "audio_ref": f"SILENT_ACT_{sc['scene_no']}_{act_idx:02d}" if is_vac_beat else f"TRANSITION_S{sc['scene_no']}_A{act_idx:02d}",
+                "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
+            })
+            act_idx += 1
+
+        shots.extend(dlg_shots)
+
+    compiled_dur = round(sum(float(s["duration_sec"]) for s in shots), 2)
+    target_dur = round(float(parsed["total_duration_sec"]), 2)
     os.makedirs(os.path.dirname(os.path.abspath(out_json)), exist_ok=True)
     ep_payload = {
         "project_title": cfg["series_title"],
@@ -598,8 +790,12 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         "aspect_ratio": cfg.get("aspect_ratio", "16:9"),
         "export_shorts": cfg.get("export_shorts", False),
         "framerate": int(cfg.get("fps", 24)),
+        "target_duration_sec": target_dur,
+        "compiled_duration_sec": compiled_dur,
+        "duration_delta_sec": round(compiled_dur - target_dur, 2),
         "quarter_percentages": parsed["quarter_percentages"],
-        "master_character_sheets": {cid: cfg["characters"][cid] for cid in cfg.get("characters", {})},
+        "compile_warnings": compile_warnings,
+        "master_character_sheets": enriched_sheets,
         "shots": shots,
     }
     with open(out_json, "w", encoding="utf-8") as f:

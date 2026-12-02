@@ -17,7 +17,12 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from studio_config import REPO_ROOT, resolve_canvas_spec  # noqa: E402
+from studio_config import (  # noqa: E402
+    REPO_ROOT,
+    parse_character_bible,
+    parse_ost_cue_sheet,
+    resolve_canvas_spec,
+)
 
 
 CHARACTER_BIBLE_TEMPLATE = """# {series_title} (`{slug}`) — Tier 2: Character Design & Visual Bible
@@ -280,11 +285,14 @@ def create_project(
 
     rel_ost_cfg = "audio/ost"
 
+    char_bible_specs = parse_character_bible(character_bible) if character_bible else {}
+    ost_cues_parsed, ost_prompts_parsed = parse_ost_cue_sheet(ost_guide) if ost_guide else ({}, {})
+
     char_map = {}
     cast_rows = []
     for idx, (cid, voice) in enumerate(chars):
         sign = 1.0 if idx % 2 == 0 else -1.0
-        char_map[cid] = {
+        entry = {
             "voice": voice,
             "w": 1.50,
             "h": 2.76,
@@ -292,6 +300,9 @@ def create_project(
             "eye_shadow_uv": [0.50, 0.43, 0.115, 0.055],
             "default_sign": sign,
         }
+        if cid in char_bible_specs:
+            entry["appearance"] = char_bible_specs[cid]
+        char_map[cid] = entry
         cast_rows.append(f"| `{cid}` | {cid.title()} | `{voice}` | `{sign}` | <Role & Motivation> |")
 
     canvas = resolve_canvas_spec({"aspect_ratio": resolved_ar, "export_shorts": export_shorts})
@@ -337,8 +348,8 @@ def create_project(
         "inserts": {},
         "lighting_moods": {},
         "ost_mood_map": {},
-        "ost_cues": {},
-        "ost_prompts": {},
+        "ost_cues": ost_cues_parsed,
+        "ost_prompts": ost_prompts_parsed,
     }
 
     cfg_path = os.path.join(proj_dir, "project_config.json")
