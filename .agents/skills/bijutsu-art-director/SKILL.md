@@ -23,9 +23,10 @@ Her bölümde çizim stilinin, kostüm/yüz devamlılığının ve tüm görsel 
    * **Ön Plan OTS Katmanları:** `ots_*` ve `fg_*` katmanlarının varlığını ve kara listedeki uçan mobilya olmadığını kontrol eder.
 
 2. **Yeni Varlık / Karakter / Mekân Tasarım Kuralları:**
-   * Yeni çizimler mutlaka bölüm JSON'undaki `master_character_sheets` ve projenin karakter tasarım rehberindeki tariflere %100 sadık kalır (saç rengi, göz rengi, kıyafet, yaş/dönem farkları ve imza aksesuarlar).
-   * Arka planlar karakter içermeyen temiz `16:9` anime mimari arka planlar olarak üretilir (mobilyalar perspektife oturur, havada uçan kesme masa çizilmez).
-   * Yeni insert planları tam çerçeve (`full-bleed 16:9`, beyaz kenarlıksız) olarak hazırlanır.
+   * **Belge Odaklı Oran & Bölge Stili:** Arka planların ve insert'lerin görüntü oranı (`aspect_ratio`: örn. `2.39:1` veya `16:9`) ile bölge/dönem görsel ayrımı doğrudan projenin `Pitch Bible` ve `Character Design Bible` belgelerinden alınır.
+   * **Karakter Varyantları (`<cid>@<variant>`):** Zaman atlaması, kostüm değişimi veya kimlik dönüşümü varsa her varyant kendi `master_character_sheets` tanımına sadık kalarak `project_config.json["characters"][cid]["variants"]` altında yönetilir.
+   * Arka planlar karakter içermeyen temiz mimari arka planlar olarak üretilir (mobilyalar perspektife oturur, havada uçan kesme masa çizilmez).
+   * Yeni insert planları tam çerçeve (beyaz kenarlıksız) olarak hazırlanır.
    * **Odak Noktası (`Focal Point`):** Uzak/genel planlarda arka planı aşırı yoğun ve kalın çizgilerle çizip karakteri kaybetme; arka plan çizgilerini ince ve yumuşak, karakter dış hatlarını (`lineart`) belirgin tutarak izleyici gözünü doğrudan karaktere yönlendir.
 
 3. **Çıktı Raporu (Türkçe):**

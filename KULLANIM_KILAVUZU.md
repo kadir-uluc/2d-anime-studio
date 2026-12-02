@@ -1,6 +1,6 @@
 # 2D Katmanlı Rig Anime Stüdyosu — Kullanım Kılavuzu (`v7.2`)
 
-Bu stüdyo; senaryo denetimi, Gemini 3.8 ile çoklu konuşmacı seslendirme (TTS), Lyria 3.5 ile dinamik anime müziği (OST), Blender Eevee ile 2D katmanlı rig animasyonu (`1920x1080` 16:9) ve konuşmacı takipli YouTube Shorts (`1080x1920` 9:16) üretimini tek çatı altında birleştiren **proje bağımsız (evrensel)** bir üretim hattıdır.
+Bu stüdyo; tasarımdan üretime senaryo denetimi, Gemini 3.8 ile çoklu konuşmacı seslendirme (TTS), Lyria 3.5 ile Cue-Sheet/Leitmotif anime müziği (OST), Audio Vacuum/Foley miksajı, Blender Eevee ile belge odaklı görüntü oranında (`16:9`, `2.39:1` anamorphic vb.) 2D katmanlı rig animasyonu ve isteğe bağlı konuşmacı takipli YouTube Shorts (`1080x1920` 9:16) üretimini tek çatı altında birleştiren **proje bağımsız (evrensel)** bir üretim hattıdır.
 
 ---
 

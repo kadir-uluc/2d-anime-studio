@@ -54,6 +54,63 @@ def _abs_in_proj(proj_dir: str, rel_or_abs: str) -> str:
     return os.path.abspath(os.path.join(proj_dir, rel_or_abs))
 
 
+ASPECT_RATIO_PRESETS = {
+    "16:9": (1920, 1080, False),
+    "16:9_center_safe_9:16": (1920, 1080, False),
+    "2.39:1": (1920, 804, False),
+    "2.39:1_anamorphic": (1920, 804, False),
+    "2.39:1_letterbox": (1920, 1080, True),
+    "2.35:1": (1920, 816, False),
+    "9:16": (1080, 1920, False),
+}
+
+
+def resolve_canvas_spec(cfg: dict, ep: dict = None) -> dict:
+    """
+    Resolves output resolution and letterbox framing strictly from episode JSON / project_config.json
+    (which are populated from the project's Pitch/Character design documents).
+    """
+    ep = ep or {}
+    ar_raw = str(ep.get("aspect_ratio") or cfg.get("aspect_ratio") or "16:9").strip()
+    ar_key = ar_raw.lower().replace(" ", "")
+
+    res_override = ep.get("resolution") or cfg.get("resolution")
+    if isinstance(res_override, (list, tuple)) and len(res_override) == 2:
+        w, h = int(res_override[0]), int(res_override[1])
+        letterbox = bool(ep.get("letterbox", cfg.get("letterbox", "letterbox" in ar_key)))
+    elif ar_key in ASPECT_RATIO_PRESETS:
+        w, h, letterbox = ASPECT_RATIO_PRESETS[ar_key]
+    elif ":" in ar_key:
+        try:
+            num_s, den_s = ar_key.split(":", 1)
+            ratio = float(num_s) / max(0.01, float(den_s))
+            if ratio >= 1.0:
+                w = 1920
+                h = max(2, int(round(w / ratio)) // 2 * 2)
+            else:
+                h = 1920
+                w = max(2, int(round(h * ratio)) // 2 * 2)
+            letterbox = "letterbox" in ar_key
+        except ValueError:
+            w, h, letterbox = 1920, 1080, False
+    else:
+        w, h, letterbox = 1920, 1080, False
+
+    export_shorts = ep.get("export_shorts")
+    if export_shorts is None:
+        export_shorts = cfg.get("export_shorts")
+    if export_shorts is None:
+        export_shorts = ("9:16" in ar_key)
+
+    return {
+        "aspect_ratio": ar_raw,
+        "width": w,
+        "height": h,
+        "letterbox_239": letterbox,
+        "export_shorts": bool(export_shorts),
+    }
+
+
 def load_project_config(proj_dir: str) -> dict:
     """Loads `<proj_dir>/project_config.json` with clean studio defaults."""
     proj_dir = os.path.abspath(proj_dir)
@@ -96,6 +153,12 @@ def load_project_config(proj_dir: str) -> dict:
         "series_title": raw.get("series_title", os.path.basename(proj_dir).replace("_", " ").title()),
         "subtitle_language": raw.get("subtitle_language", "en-US"),
         "fps": int(raw.get("fps", 24)),
+        "aspect_ratio": raw.get("aspect_ratio", "16:9"),
+        "resolution": raw.get("resolution"),
+        "letterbox": raw.get("letterbox", False),
+        "export_shorts": raw.get("export_shorts"),
+        "episode_duration_sec": raw.get("episode_duration_sec", 600),
+        "design_docs": raw.get("design_docs", {}),
         "paths": paths,
         "characters": raw.get("characters", {}),
         "voices": raw.get("voices", {}),
@@ -103,7 +166,9 @@ def load_project_config(proj_dir: str) -> dict:
         "title_cards": raw.get("title_cards", {}),
         "lighting_moods": raw.get("lighting_moods", {}),
         "ost_mood_map": raw.get("ost_mood_map", {}),
+        "ost_cues": raw.get("ost_cues", {}),
         "ost_prompts": raw.get("ost_prompts", {}),
+        "default_bgm": raw.get("default_bgm", "default_bgm"),
         "blacklisted_fg_tags": raw.get("blacklisted_fg_tags", []),
         "tts": tts_cfg,
         "_config_path": cfg_path if os.path.isfile(cfg_path) else None,
@@ -111,21 +176,27 @@ def load_project_config(proj_dir: str) -> dict:
 
 
 def resolve_canonical_voices(cfg: dict) -> dict:
-    """Returns `{character_id_lower: voice_name}` from project_config.json."""
+    """Returns `{character_id_lower: voice_name}` including character variants from project_config.json."""
     out = {}
     for k, v in cfg.get("voices", {}).items():
         if v:
             out[k.lower().strip()] = v
     for cid, cspec in cfg.get("characters", {}).items():
-        if isinstance(cspec, dict) and cspec.get("voice"):
-            out[cid.lower().strip()] = cspec["voice"]
+        if isinstance(cspec, dict):
+            base_v = cspec.get("voice")
+            if base_v:
+                out[cid.lower().strip()] = base_v
+            for vname, vspec in (cspec.get("variants") or {}).items():
+                if isinstance(vspec, dict) and (vspec.get("voice") or base_v):
+                    out[f"{cid.lower().strip()}@{vname.lower().strip()}"] = vspec.get("voice") or base_v
+                    out[vname.lower().strip()] = vspec.get("voice") or base_v
     return out
 
 
 def discover_character_specs(cfg: dict) -> dict:
     """
-    Merges `project_config.json["characters"]` with live sprite files in `assets/v3_rig/`.
-    Automatically discovers `<cid>_head_<state>.png` files so new states work without boilerplate.
+    Merges `project_config.json["characters"]` (and optional `variants`) with live sprite files in `assets/v3_rig/`.
+    Supports base IDs (`kael`) as well as era/costume variants (`kael@young`, `julian`, etc.).
     """
     v3_dir = cfg["paths"]["v3_rig"]
     cfg_chars = cfg.get("characters", {})
@@ -138,14 +209,17 @@ def discover_character_specs(cfg: dict) -> dict:
                 if cid not in found_cids:
                     found_cids.append(cid)
 
-    specs = {}
-    for idx, cid in enumerate(found_cids):
-        cdef = cfg_chars.get(cid, {})
+    def _build_entry(cid_key: str, cdef: dict, idx: int, base_torso_fallback: str = None) -> dict:
         w = float(cdef.get("w", 1.50))
         h = float(cdef.get("h", 2.76))
         neck = tuple(cdef.get("neck_uv", [0.50, 0.28]))
         eye_uv = tuple(cdef.get("eye_shadow_uv", [neck[0], min(0.88, neck[1] + 0.15), 0.115, 0.055]))
         default_sign = float(cdef.get("default_sign", 1.0 if (idx % 2 == 0) else -1.0))
+
+        torso_rel = cdef.get("torso") or f"{cid_key}_torso.png"
+        torso_path = _abs_in_proj(v3_dir, torso_rel) if not os.path.isabs(torso_rel) else torso_rel
+        if not os.path.isfile(torso_path) and base_torso_fallback:
+            torso_path = base_torso_fallback
 
         states = {}
         if isinstance(cdef.get("states"), dict):
@@ -154,23 +228,46 @@ def discover_character_specs(cfg: dict) -> dict:
                 if os.path.isfile(p):
                     states[st_name] = p
 
-        # Auto-discover `<cid>_head_<state>.png` on disk
-        prefix = f"{cid}_head_"
+        # Auto-discover `<sprite_prefix>_head_<state>.png` on disk
+        sprite_prefix = cdef.get("sprite_prefix") or cid_key
+        prefix = f"{sprite_prefix}_head_"
         if os.path.isdir(v3_dir):
             for fn in sorted(os.listdir(v3_dir)):
                 if fn.startswith(prefix) and fn.endswith(".png"):
                     st_name = fn[len(prefix) : -len(".png")]
                     states.setdefault(st_name, os.path.join(v3_dir, fn))
 
-        specs[cid] = {
+        return {
             "w": w,
             "h": h,
             "neck_uv": (float(neck[0]), float(neck[1])),
             "eye_shadow_uv": (float(eye_uv[0]), float(eye_uv[1]), float(eye_uv[2]), float(eye_uv[3])),
             "default_sign": default_sign,
             "voice": cdef.get("voice"),
+            "torso_path": torso_path,
             "states": states,
         }
+
+    specs = {}
+    for idx, cid in enumerate(found_cids):
+        cdef = cfg_chars.get(cid, {})
+        base_spec = _build_entry(cid, cdef, idx)
+        specs[cid] = base_spec
+        for vname, vspec in (cdef.get("variants") or {}).items():
+            if not isinstance(vspec, dict):
+                continue
+            merged = dict(cdef)
+            merged.pop("variants", None)
+            merged.update(vspec)
+            v_key = f"{cid}@{vname}"
+            v_prefix = vspec.get("sprite_prefix") or f"{cid}_{vname}"
+            merged.setdefault("sprite_prefix", v_prefix)
+            merged.setdefault("torso", f"{v_prefix}_torso.png")
+            v_entry = _build_entry(v_prefix, merged, idx, base_torso_fallback=base_spec["torso_path"])
+            if not v_entry["states"] and base_spec["states"]:
+                v_entry["states"] = dict(base_spec["states"])
+            specs[v_key] = v_entry
+            specs.setdefault(v_prefix, v_entry)
     return specs
 
 

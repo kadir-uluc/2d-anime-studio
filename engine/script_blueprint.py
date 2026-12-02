@@ -26,9 +26,14 @@ if SCRIPT_DIR not in sys.path:
 from studio_config import load_project_config, resolve_canonical_voices, resolve_project_dir  # noqa: E402
 
 SCENE_RE = re.compile(
-    r"^SCENE\s+(?P<no>[A-Za-z0-9_.-]+)\s*/\s*(?P<ie>INT/EXT|INT|EXT)\s*[.\-]\s*"
-    r"(?P<loc>.+?)\s*-\s*(?P<time>[A-Z0-9 /_]+?)\s*"
+    r"^(?:#{1,6}\s*)?SCENE\s+(?P<no>[A-Za-z0-9_.-]+)\s*/\s*(?P<ie>INT/EXT|INT\.?\s*&\s*EXT\.?|INT|EXT)\s*[.\-]\s*"
+    r"(?P<loc>.+?)\s*-\s*(?P<time>.+?)\s*"
     r"\[\s*(?P<t0>\d{1,2}:\d{2})\s*-\s*(?P<t1>\d{1,2}:\d{2})\s*\](?:\s*\[(?P<q>Q[1-4])\])?\s*$"
+)
+EPISODE_HDR_RE = re.compile(r"^#{1,3}\s*EPISODE\s+(?P<ep>\d+)\s*:\s*(?P<title>.+?)\s*$", re.IGNORECASE)
+SEQUENCE_HDR_RE = re.compile(
+    r"^#{1,4}\s*\[\s*(?P<t0>\d{1,2}:\d{2})\s*-\s*(?P<t1>\d{1,2}:\d{2})\s*\]\s*SEQUENCE\s+(?P<seq>\d+)\s*:\s*(?P<title>.+?)\s*$",
+    re.IGNORECASE,
 )
 TRANSITION_PREFIXES = (
     "CUT TO:", "SMASH CUT TO:", "MATCH CUT TO:", "DISSOLVE TO:",
@@ -39,11 +44,11 @@ UNOBSERVABLE_PATTERNS = [
 ]
 
 PALETTE_TO_MOOD = [
-    (("rain", "blue", "storm", "cobalt", "downpour"), "rainy_blue"),
-    (("emerald", "obsidian", "chiaroscuro", "crimson", "shadow", "neon", "high-contrast"), "dramatic_rim"),
-    (("amber", "gold", "golden", "candle", "warm", "sunset"), "golden_bokeh"),
+    (("rain", "blue", "storm", "cobalt", "downpour", "gale", "mud"), "rainy_blue"),
+    (("emerald", "obsidian", "chiaroscuro", "crimson", "shadow", "neon", "high-contrast", "inferno", "boiler"), "dramatic_rim"),
+    (("amber", "gold", "golden", "candle", "warm", "sunset", "sepia", "copper"), "golden_bokeh"),
     (("morning", "sun", "sunlight", "dawn", "daylight"), "morning_sun"),
-    (("silver", "ice", "cold", "clinical", "glamour", "steel"), "cold_glamour"),
+    (("silver", "ice", "cold", "clinical", "glamour", "steel", "limestone", "graphite"), "cold_glamour"),
 ]
 
 
@@ -77,30 +82,94 @@ def _infer_sfx(audio_line: str, action_lines: list) -> str:
     return "none"
 
 
-def parse_shooting_script(md_path: str) -> dict:
-    """Parses a 6-module Shooting Script Markdown file into structured scenes & cues."""
-    with open(md_path, encoding="utf-8") as f:
-        lines = [ln.rstrip("\n") for ln in f]
-
-    title = os.path.splitext(os.path.basename(md_path))[0]
-    ep_code = "EP01"
-    for ln in lines[:25]:
-        m_ep = re.search(r"\b(EP\d{2})\b", ln)
+def _slice_episode_lines(lines: list, target_ep: str = None) -> tuple:
+    """Extracts lines for a single episode from either a single-episode or full-season script."""
+    ep_blocks = []
+    cur_block = None
+    for idx, ln in enumerate(lines):
+        m_ep = EPISODE_HDR_RE.match(ln.strip())
         if m_ep:
-            ep_code = m_ep.group(1)
-        if ln.startswith("# "):
-            title = ln[2:].strip()
+            if cur_block is not None:
+                ep_blocks.append(cur_block)
+            ep_num = int(m_ep.group("ep"))
+            cur_block = {
+                "episode": f"EP{ep_num:02d}",
+                "title": m_ep.group("title").strip(),
+                "start": idx,
+                "lines": [ln],
+            }
+        elif cur_block is not None:
+            cur_block["lines"].append(ln)
+    if cur_block is not None:
+        ep_blocks.append(cur_block)
+
+    if not ep_blocks:
+        return None, None, lines
+
+    if target_ep:
+        norm = target_ep.strip().upper()
+        if norm.isdigit():
+            norm = f"EP{int(norm):02d}"
+        for blk in ep_blocks:
+            if blk["episode"] == norm:
+                return blk["episode"], blk["title"], blk["lines"]
+        raise ValueError(f"Episode '{target_ep}' bulunamadı. Mevcutlar: {[b['episode'] for b in ep_blocks]}")
+
+    return ep_blocks[0]["episode"], ep_blocks[0]["title"], ep_blocks[0]["lines"]
+
+
+def parse_shooting_script(md_path: str, target_ep: str = None) -> dict:
+    """
+    Parses BOTH:
+      - 6-Module Shooting Scripts (`SCENE N / ... [Q1..Q4]`, `Cinematography:`, `Palette:`, `AUDIO:`)
+      - Design-Bible Sequence Shooting Scripts (`## EPISODE N:`, `### [MM:SS] SEQUENCE`, `#### SCENE N / ...`, `*EPISODE CAPTION:*`)
+    """
+    with open(md_path, encoding="utf-8") as f:
+        all_lines = [ln.rstrip("\n") for ln in f]
+
+    blk_ep, blk_title, lines = _slice_episode_lines(all_lines, target_ep=target_ep)
+    script_mode = "sequence_bible" if blk_ep else "six_module"
+
+    title = blk_title or os.path.splitext(os.path.basename(md_path))[0]
+    ep_code = blk_ep or "EP01"
+    ep_palette = ""
+    ep_audio_tex = ""
+    ep_caption = ""
+
+    for ln in lines[:25]:
+        s = ln.strip()
+        if not blk_ep:
+            m_ep = re.search(r"\b(EP\d{2})\b", ln)
+            if m_ep:
+                ep_code = m_ep.group(1)
+            if ln.startswith("# "):
+                title = ln[2:].strip()
+        if s.lower().startswith("**color palette:**"):
+            ep_palette = s.split(":", 1)[1].strip("* ").strip()
+        elif s.lower().startswith("**audio texture:**"):
+            ep_audio_tex = s.split(":", 1)[1].strip("* ").strip()
 
     scenes = []
     cur = None
+    cur_sequence = ""
 
     def flush_cur():
         if cur is not None:
+            if not cur["palette"] and ep_palette:
+                cur["palette"] = ep_palette
+            if not cur["audio"] and ep_audio_tex:
+                cur["audio"] = ep_audio_tex
             scenes.append(cur)
 
     i = 0
     while i < len(lines):
         raw = lines[i].strip()
+        m_seq = SEQUENCE_HDR_RE.match(raw)
+        if m_seq:
+            cur_sequence = f"SEQ{int(m_seq.group('seq')):02d}: {m_seq.group('title').strip()}"
+            i += 1
+            continue
+
         m = SCENE_RE.match(raw)
         if m:
             flush_cur()
@@ -108,7 +177,8 @@ def parse_shooting_script(md_path: str) -> dict:
             t1 = _mmss_to_sec(m.group("t1"))
             cur = {
                 "scene_no": m.group("no"),
-                "int_ext": m.group("ie"),
+                "sequence": cur_sequence,
+                "int_ext": m.group("ie").replace(".", "").replace(" ", ""),
                 "location": m.group("loc").strip(),
                 "light_time": m.group("time").strip(),
                 "start_s": t0,
@@ -130,6 +200,19 @@ def parse_shooting_script(md_path: str) -> dict:
             i += 1
             continue
 
+        if raw.lower().startswith("*episode caption:*") or raw.lower().startswith("*title card:*"):
+            j = i + 1
+            cap_parts = []
+            while j < len(lines):
+                nxt = lines[j].strip()
+                if not nxt or set(nxt) <= {"=", "-", "*"}:
+                    break
+                cap_parts.append(nxt.strip("*\" "))
+                j += 1
+            ep_caption = " | ".join(cap_parts)
+            i = j
+            continue
+
         if not raw or set(raw) <= {"=", "-", "*"} or raw.startswith("#") or raw.startswith("```"):
             i += 1
             continue
@@ -144,7 +227,7 @@ def parse_shooting_script(md_path: str) -> dict:
             i += 1
             continue
         if low.startswith("audio:"):
-            cur["audio"] = raw.split(":", 1)[1].strip()
+            cur["audio"] = (cur["audio"] + "; " if cur["audio"] else "") + raw.split(":", 1)[1].strip()
             i += 1
             continue
         if any(raw.upper().startswith(tp) for tp in TRANSITION_PREFIXES):
@@ -152,10 +235,11 @@ def parse_shooting_script(md_path: str) -> dict:
             i += 1
             continue
 
-        # Module 5: ALL-CAPS SPEAKER NAME (optional (V.O.))
-        m_spk = re.match(r"^([A-Z][A-Z0-9_ ]{1,30})(\s*\(V\.O\.\))?\s*$", raw)
-        if m_spk and raw.upper() == raw and not raw.startswith(("SCENE ", "MODULE ", "AUDIO:")):
-            spk = m_spk.group(1).strip().title()
+        # Module 5: ALL-CAPS SPEAKER NAME (optional (V.O.) / (O.S.) or slash alias like KAEL / JULIAN)
+        m_spk = re.match(r"^([A-Z][A-Z0-9_ /.-]{1,34})(\s*\((?:V\.O\.|O\.S\.)\))?\s*$", raw)
+        if m_spk and raw.upper() == raw and not raw.startswith(("SCENE ", "MODULE ", "AUDIO:", "FADE ", "CUT ", "SMASH ", "MATCH ")):
+            spk_raw = m_spk.group(1).strip()
+            spk = spk_raw.split("/")[-1].strip().title()
             is_vo = bool(m_spk.group(2))
             parenthetical = ""
             speech_parts = []
@@ -165,9 +249,11 @@ def parse_shooting_script(md_path: str) -> dict:
                 j += 1
             while j < len(lines):
                 nxt = lines[j].strip()
-                if not nxt or nxt.upper().startswith(TRANSITION_PREFIXES) or SCENE_RE.match(nxt):
+                if not nxt or nxt.upper().startswith(TRANSITION_PREFIXES) or SCENE_RE.match(nxt) or SEQUENCE_HDR_RE.match(nxt):
                     break
-                if re.match(r"^([A-Z][A-Z0-9_ ]{1,30})(\s*\(V\.O\.\))?\s*$", nxt):
+                if nxt.lower().startswith(("*episode caption:*", "*title card:*")):
+                    break
+                if re.match(r"^([A-Z][A-Z0-9_ /.-]{1,34})(\s*\((?:V\.O\.|O\.S\.)\))?\s*$", nxt):
                     break
                 speech_parts.append(nxt)
                 j += 1
@@ -181,13 +267,12 @@ def parse_shooting_script(md_path: str) -> dict:
             i = j
             continue
 
-        # Otherwise Module 4 Physical Action line
+        # Otherwise Physical Action line
         cur["actions"].append(raw)
         i += 1
 
     flush_cur()
     total_dur = max([s["end_s"] for s in scenes] + [1.0])
-    # Compute 25% sequence quarter allocation
     quarter_dur = {"Q1": 0.0, "Q2": 0.0, "Q3": 0.0, "Q4": 0.0}
     for s in scenes:
         q = s["declared_quarter"]
@@ -199,8 +284,12 @@ def parse_shooting_script(md_path: str) -> dict:
 
     return {
         "source": os.path.abspath(md_path),
+        "script_mode": script_mode,
         "episode": ep_code,
         "title": title,
+        "episode_palette": ep_palette,
+        "episode_audio_texture": ep_audio_tex,
+        "episode_caption": ep_caption,
         "total_duration_sec": total_dur,
         "quarter_percentages": {k: round(100.0 * v / total_dur, 1) for k, v in quarter_dur.items()},
         "scenes": scenes,
@@ -208,57 +297,57 @@ def parse_shooting_script(md_path: str) -> dict:
 
 
 def validate_script(parsed: dict) -> dict:
-    """Runs the 6-item Writer's Pre-Handoff Verification Checklist."""
+    """Runs verification checklist adapted to either 6-module or sequence_bible script mode."""
     scenes = parsed["scenes"]
+    is_six_module = parsed.get("script_mode") == "six_module"
     errors = []
     warnings = []
 
     if not scenes:
-        errors.append("Hiç 'SCENE <NO> / INT|EXT - ... [MM:SS - MM:SS]' modülü bulunamadı.")
+        errors.append("Hiç 'SCENE <NO> / INT|EXT ... [MM:SS - MM:SS]' modülü bulunamadı.")
 
     props_seen = {}
     for sc in scenes:
         sno = sc["scene_no"]
-        # 1. Action is Observable (zero internal monologue in Module 4)
         act_blob = " ".join(sc["actions"])
         if not sc["actions"]:
-            warnings.append({"scene": sno, "check": "observable_action", "msg": "Fiziksel eylem (Module 4) satırı yok."})
+            warnings.append({"scene": sno, "check": "observable_action", "msg": "Fiziksel eylem satırı yok."})
         for rx in UNOBSERVABLE_PATTERNS:
             m = rx.search(act_blob)
             if m:
                 errors.append({"scene": sno, "check": "observable_action", "msg": f"Görülemeyen iç düşünce fiili: '{m.group(0)}'"})
 
-        # 2. Subtext in Parentheticals
         for dlg in sc["dialogues"]:
             if not dlg["parenthetical"]:
-                errors.append({"scene": sno, "check": "subtext_parenthetical", "msg": f"{dlg['speaker']} satırında (duygu/alt-metin yönergesi) eksik."})
+                msg = f"{dlg['speaker']} satırında (duygu/alt-metin yönergesi) eksik."
+                if is_six_module:
+                    errors.append({"scene": sno, "check": "subtext_parenthetical", "msg": msg})
+                else:
+                    warnings.append({"scene": sno, "check": "subtext_parenthetical", "msg": msg})
             if not dlg["text"]:
                 errors.append({"scene": sno, "check": "dialogue_text", "msg": f"{dlg['speaker']} konuşma metni boş."})
 
-        # 3. Prop Continuity tracking ([PROP: ...] and italicized sound/prop cues)
         for pm in re.findall(r"\[PROP:\s*([^\]]+)\]", act_blob, re.IGNORECASE):
             props_seen.setdefault(pm.strip(), []).append(sno)
 
-        # 4. Palette Consistency (Module 2)
-        if not sc["cinematography"] or not sc["palette"]:
-            errors.append({"scene": sno, "check": "palette_consistency", "msg": "Module 2 'Cinematography:' veya 'Palette:' satırı eksik."})
+        if is_six_module:
+            if not sc["cinematography"] or not sc["palette"]:
+                errors.append({"scene": sno, "check": "palette_consistency", "msg": "Module 2 'Cinematography:' veya 'Palette:' satırı eksik."})
+            if not sc["audio"]:
+                errors.append({"scene": sno, "check": "audio_layer", "msg": "Module 3 'AUDIO:' katmanı eksik."})
+            if not sc["transition"]:
+                errors.append({"scene": sno, "check": "audio_driven_cut", "msg": "Module 6 geçiş komutu ('CUT TO:', 'FADE OUT.' vb.) eksik."})
 
-        # 5. Audio / Visual Cut Points (Module 3 & Module 6)
-        if not sc["audio"]:
-            errors.append({"scene": sno, "check": "audio_layer", "msg": "Module 3 'AUDIO:' katmanı eksik."})
-        if not sc["transition"]:
-            errors.append({"scene": sno, "check": "audio_driven_cut", "msg": "Module 6 geçiş komutu ('CUT TO:', 'FADE OUT.' vb.) eksik."})
-
-    # 6. Runtime Compliance (+/-5% around 25% per quarter when 4 quarters exist)
     q_pct = parsed["quarter_percentages"]
     non_zero_q = [q for q, pct in q_pct.items() if pct > 0]
-    if len(non_zero_q) == 4:
+    if is_six_module and len(non_zero_q) == 4:
         for q, pct in q_pct.items():
             if not (20.0 <= pct <= 30.0):
                 warnings.append({"scene": q, "check": "runtime_25pct", "msg": f"{q} süresi %{pct:.1f} (hedef %20-%30 arası, +/-5% bütçe)"})
 
     return {
         "episode": parsed["episode"],
+        "script_mode": parsed.get("script_mode", "six_module"),
         "scene_count": len(scenes),
         "total_duration_sec": parsed["total_duration_sec"],
         "quarter_percentages": q_pct,
@@ -318,11 +407,43 @@ def extract_tech_breakdown(parsed: dict) -> dict:
     }
 
 
+def _infer_ambience_profile(audio_line: str, action_lines: list, mood: str, int_ext: str) -> str:
+    txt = (audio_line + " " + " ".join(action_lines)).lower()
+    if "mud" in txt or "cemetery" in txt or "sludge" in txt:
+        return "rain_mud"
+    if "downpour" in txt or "torrential" in txt or "lashes" in txt:
+        return "rain_heavy"
+    if "rain" in txt or "drizzle" in txt or mood == "rainy_blue":
+        return "rain_muffled_interior" if "INT" in int_ext.upper() else "rain_soft"
+    if "boiler" in txt or "furnace" in txt or "steam" in txt:
+        return "boiler_rumble"
+    if "drip" in txt or "dungeon" in txt or "subterranean" in txt:
+        return "cavern_drip"
+    if "rocking chair" in txt or "bone-dry" in txt:
+        return "room_dry"
+    if "wind" in txt or "EXT" in int_ext.upper():
+        return "wind_night"
+    return "room_quiet"
+
+
+def _resolve_ost_cue_for_scene(ep_code: str, sc: dict, cfg: dict) -> str:
+    cues = cfg.get("ost_cues") or {}
+    mid_s = 0.5 * (sc["start_s"] + sc["end_s"])
+    if isinstance(cues, dict):
+        ep_cues = cues.get(ep_code, cues.get("default", []))
+        if isinstance(ep_cues, list):
+            for c in ep_cues:
+                if float(c.get("start_s", -1)) <= mid_s <= float(c.get("end_s", -1)):
+                    return c.get("cue", "")
+    return ""
+
+
 def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
-    """Converts a validated 6-module Shooting Script into universal `engine/pipeline.py` JSON."""
+    """Converts a validated Shooting Script (6-module or sequence_bible) into universal v7.2 `engine/pipeline.py` JSON."""
     cfg = load_project_config(proj_dir)
     voices = resolve_canonical_voices(cfg)
-    char_ids = list(cfg.get("characters", {}).keys())
+    char_ids = set(cfg.get("characters", {}).keys()) | set(voices.keys())
+    export_shorts = bool(cfg.get("export_shorts", False))
 
     shots = []
     line_idx = 1
@@ -332,10 +453,13 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         bg_asset = loc_slug.lower()
         mood = _infer_lighting_mood(sc["cinematography"], sc["palette"], sc["light_time"])
         sfx = _infer_sfx(sc["audio"], sc["actions"])
+        amb_prof = _infer_ambience_profile(sc["audio"], sc["actions"], mood, sc["int_ext"])
+        ost_cue = _resolve_ost_cue_for_scene(parsed["episode"], sc, cfg)
         action_summary = " ".join(sc["actions"]) if sc["actions"] else f"Establishing view of {sc['location']}."
+        has_vacuum = any(k in action_summary.lower() for k in ("dead silent", "audio vacuum", "goes silent", "thump... thump"))
         sc_speakers = []
         for d in sc["dialogues"]:
-            cid = d["speaker"].lower()
+            cid = d["speaker"].lower().replace(" ", "_")
             if cid not in sc_speakers:
                 sc_speakers.append(cid)
         mid_cast = [c for c in sc_speakers if not char_ids or c in char_ids][:2]
@@ -345,12 +469,15 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_OPEN",
             "sequence_quarter": sc["quarter"],
             "duration_sec": 2.4,
-            "shorts_hook_clip": sc["quarter"] == "Q1",
-            "shorts_clip_id": "SHORTS_01" if sc["quarter"] == "Q1" else "",
-            "_director_note": f"{sc['quarter']} Bridge: {sc['cinematography']} | Palette: {sc['palette']}",
+            "shorts_hook_clip": export_shorts and sc["quarter"] == "Q1",
+            "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else "",
+            "_director_note": f"{sc.get('sequence') or sc['quarter']} Bridge: {sc['cinematography']} | Palette: {sc['palette']}",
             "location_preset": loc_slug,
             "location_time_caption": f"{sc['location'].upper()} — {sc['light_time']}",
             "lighting_mood": mood,
+            "ost_cue": ost_cue,
+            "ambience_profile": amb_prof,
+            "audio_vacuum": False,
             "camera_style": "establishing_wide",
             "camera_angle": "eye_level",
             "camera_motion": "auto",
@@ -360,7 +487,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
             "characters_in_frame": {"foreground": "none", "midground": [], "background": bg_asset},
             "staging_and_interaction": action_summary,
             "character_states": [],
-            "sfx": sfx if sfx != "none" else "city_wind",
+            "sfx": sfx if sfx != "none" else ("city_wind" if "EXT" in sc["int_ext"].upper() else "none"),
             "audio_ref": f"TRANSITION_S{sc['scene_no']}",
             "dialogue": {"speaker": "", "voice": "", "is_vo": False, "vocal_direction": "", "tts_text": "", "subtitle_en": ""},
         })
@@ -369,8 +496,8 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         for d_i, dlg in enumerate(sc["dialogues"]):
             lid = f"L{line_idx:02d}"
             line_idx += 1
-            spk_l = dlg["speaker"].lower()
-            voice = voices.get(spk_l, "")
+            spk_l = dlg["speaker"].lower().replace(" ", "_")
+            voice = voices.get(spk_l) or voices.get(dlg["speaker"].lower(), "")
             est_sec = max(1.8, round(len(dlg["text"].split()) / 2.4, 2))
             is_vo = dlg["is_vo"]
             other = [c for c in mid_cast if c != spk_l]
@@ -380,6 +507,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                 for c in two_pair
             ]
             cstyle = "over_the_shoulder" if len(two_pair) == 2 else "close_up"
+            shot_vac = has_vacuum and (d_i == len(sc["dialogues"]) - 1)
 
             if est_sec > 4.5 and len(dlg["text"].split()) >= 10:
                 words = dlg["text"].split()
@@ -398,11 +526,14 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                         "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_{lid}_{part}",
                         "sequence_quarter": sc["quarter"],
                         "duration_sec": min(4.2, max(1.6, dur_p)),
-                        "shorts_hook_clip": sc["quarter"] in ("Q1", "Q3"),
-                        "shorts_clip_id": "SHORTS_01" if sc["quarter"] == "Q1" else ("SHORTS_02" if sc["quarter"] == "Q3" else ""),
+                        "shorts_hook_clip": export_shorts and sc["quarter"] in ("Q1", "Q3"),
+                        "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else ("SHORTS_02" if (export_shorts and sc["quarter"] == "Q3") else ""),
                         "_director_note": f"Audio-sync cut {part} | Subtext: {dlg['parenthetical']}",
                         "location_preset": loc_slug,
                         "lighting_mood": mood,
+                        "ost_cue": ost_cue,
+                        "ambience_profile": amb_prof,
+                        "audio_vacuum": shot_vac and part == "B",
                         "camera_style": cstyle if part == "A" else ("close_up" if other else "intense_push"),
                         "camera_angle": "eye_level",
                         "camera_motion": "auto",
@@ -428,11 +559,14 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
                     "shot_id": f"{parsed['episode']}_S{sc['scene_no']}_{lid}",
                     "sequence_quarter": sc["quarter"],
                     "duration_sec": min(4.3, est_sec),
-                    "shorts_hook_clip": sc["quarter"] in ("Q1", "Q4"),
-                    "shorts_clip_id": "SHORTS_01" if sc["quarter"] == "Q1" else ("SHORTS_03" if sc["quarter"] == "Q4" else ""),
+                    "shorts_hook_clip": export_shorts and sc["quarter"] in ("Q1", "Q4"),
+                    "shorts_clip_id": "SHORTS_01" if (export_shorts and sc["quarter"] == "Q1") else ("SHORTS_03" if (export_shorts and sc["quarter"] == "Q4") else ""),
                     "_director_note": f"Subtext: {dlg['parenthetical']} | Transition: {sc['transition']}",
                     "location_preset": loc_slug,
                     "lighting_mood": mood,
+                    "ost_cue": ost_cue,
+                    "ambience_profile": amb_prof,
+                    "audio_vacuum": shot_vac,
                     "camera_style": cstyle,
                     "camera_angle": "eye_level",
                     "camera_motion": "auto",
@@ -461,7 +595,8 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         "engine_version": "v7.2_7role_studio",
         "title_en": parsed["title"],
         "language": cfg.get("subtitle_language", "en-US"),
-        "aspect_ratio": "16:9_center_safe_9:16",
+        "aspect_ratio": cfg.get("aspect_ratio", "16:9"),
+        "export_shorts": cfg.get("export_shorts", False),
         "framerate": int(cfg.get("fps", 24)),
         "quarter_percentages": parsed["quarter_percentages"],
         "master_character_sheets": {cid: cfg["characters"][cid] for cid in cfg.get("characters", {})},
@@ -473,14 +608,15 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Universal 6-Module Script Validator, Breakdown & Compiler")
+    ap = argparse.ArgumentParser(description="Universal Shooting Script Validator, Breakdown & Compiler")
     ap.add_argument("action", choices=["validate", "breakdown", "compile"], help="Action to run on the Shooting Script")
-    ap.add_argument("script_md", help="Path to *_SCRIPT.md")
+    ap.add_argument("script_md", help="Path to *_SCRIPT.md or Season Script markdown")
+    ap.add_argument("--episode", help="Episode code inside multi-episode season script (e.g. EP01)")
     ap.add_argument("--project", help="Project root directory (auto-detected if omitted)")
     ap.add_argument("--out", help="Output path for breakdown or compiled JSON")
     args = ap.parse_args()
 
-    parsed = parse_shooting_script(args.script_md)
+    parsed = parse_shooting_script(args.script_md, target_ep=args.episode)
     if args.action == "validate":
         rep = validate_script(parsed)
         print(json.dumps(rep, ensure_ascii=False, indent=2))

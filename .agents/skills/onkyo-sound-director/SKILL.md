@@ -17,10 +17,10 @@ Bölümler arası **ses karakteri tutarlılığını** ve **3 kanallı stüdyo m
    python3 ".agents/skills/onkyo-sound-director/scripts/audit_sound.py" "<bolum_json_yolu>" [--audio-dir "<wav_klasoru>"]
    ```
    Betik şu kontrolleri yapar:
-   * **Kanonik Ses Kilidi:** Her karakterin tüm bölümlerde `project_config.json` içinde tanımlı aynı sese bağlı olduğunu doğrular.
+   * **Kanonik Ses Kilidi:** Her karakterin (ve varsa `<cid>@<variant>` dönüşüm seslerinin) tüm bölümlerde `project_config.json` içinde tanımlı sese bağlı olduğunu doğrular.
    * **`vocal_direction` Timbre Hijyeni:** Gemini 3.8 TTS'te ses kaymasına (*voice drift*) yol açan kalıcı ses rengi/yaş sıfatlarını (`baritone`, `velvety`, `youthful`, `husky`, `deep voice` vb.) tespit eder; yalnızca anlık duygu/tempo talimatına izin verir (karakter yaşı/kimliği kökten değişmedikçe).
    * **WAV Varlık Kontrolü:** `audio_dir` verildiyse her `audio_ref` taban ID'sinin `.wav` dosyasının diskte olup olmadığını raporlar.
-   * **SFX / Foley Kapsamı:** `cutaway_insert` ve dramatik kırılma planlarının SFX/ambiyans uyumunu kontrol eder.
+   * **SFX / Audio Vacuum / Ortam Hiyerarşisi:** `audio_vacuum: true` (1 karede `0 dB` kesim + `60 Hz` kalp atışı), `ambience_profile` (`rain_soft`, `rain_heavy`, `rain_muffled_interior`, `rain_mud`, `wind_night`, `boiler_rumble`, `cavern_drip`, `room_dry`) ve `tinnitus_8khz` / `gear_tick` gibi özel foley'lerin OST Guide belgesiyle uyumunu denetler.
 
 2. **Model Kilidi Kuralı:**
    * Bir bölüm içinde `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts` ile başka bir model karıştırılmaz (ses dokusu farkı oluşur). Günlük kota dolarsa başka modele atlamak yerine durulur ve ertesi gün kaldığı yerden devam edilir.

@@ -22,6 +22,7 @@ if SCRIPT_DIR not in sys.path:
 from studio_config import (  # noqa: E402
     discover_character_specs,
     load_project_config,
+    resolve_canvas_spec,
     resolve_insert_asset_path,
     resolve_project_dir,
     resolve_title_card_path,
@@ -29,6 +30,7 @@ from studio_config import (  # noqa: E402
 
 # Populated inside main() from project_config.json + live workspace assets
 PROJ_CFG = {}
+CANVAS_SPEC = {"aspect_ratio": "16:9", "width": 1920, "height": 1080, "letterbox_239": False}
 ENV_DIR = ""
 V3_DIR = ""
 V6_DIR = ""
@@ -142,6 +144,37 @@ def _ensure_dir_material_and_plane(name, img_path, w, h, loc, alpha_mult=1.0, ti
 
 def make_plane(name, img_path, w, h, loc=(0, 0, 0), alpha_mult=1.0, tint_rgb=(1.0, 1.0, 1.0)):
     return _ensure_dir_material_and_plane(name, img_path, w, h, loc, alpha_mult, tint_rgb)
+
+
+def add_heartbeat_flare_plane(cm_x: float, fg_y: float, cm_z: float, tf: int):
+    """Amber pulse flare synchronized to dramatic heartbeat breaks before snapping back to cold grade."""
+    mat = bpy.data.materials.new("Mat_HeartbeatFlare")
+    mat.use_nodes = True
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = 'BLENDED'
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (1.0, 0.68, 0.24, 1.0)
+    em.inputs["Strength"].default_value = 1.4
+    nt.links.new(tr.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(em.outputs["Emission"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+
+    bpy.ops.mesh.primitive_plane_add(size=1.0, location=(cm_x, fg_y - 0.35, cm_z), rotation=(math.radians(90), 0, 0))
+    pl = bpy.context.active_object
+    pl.name = "FG_HeartbeatFlare"
+    pl.scale = (14.0, 9.0, 1.0)
+    pl.data.materials.append(mat)
+
+    for f in range(1, tf + 1, 2):
+        t_s = (f - 1) / 24.0
+        beat = max(0.0, math.sin(t_s * math.pi * 2.2)) ** 6
+        mix.inputs["Fac"].default_value = 0.28 * beat
+        mix.inputs["Fac"].keyframe_insert("default_value", frame=f)
 
 
 def add_optical_fade_plane(cm_x: float, fg_y: float, cm_z: float, tf: int, fade_in_frames: int = 0, fade_out_frames: int = 0):
@@ -491,14 +524,49 @@ def make_iroshitei_head(name, cid, state_files, w, h, neck_uv, parent_torso, iro
 
     styled_head_col = _build_satsuei_rim_and_tint_output(nt, sh_tint.outputs["Result"], cur_alp, tnodes[keys[0]].image, iro_cfg)
 
+    # Chiaroscuro half-face shadow (optional per-shot or per-character split_shadow: left | right)
+    sp_tc = nt.nodes.new("ShaderNodeTexCoord")
+    sp_sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(sp_tc.outputs["UV"], sp_sep.inputs["Vector"])
+
+    sp_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    sp_ramp.color_ramp.elements[0].position = 0.48
+    sp_ramp.color_ramp.elements[0].color = (1.0, 1.0, 1.0, 1.0)
+    sp_ramp.color_ramp.elements[1].position = 0.52
+    sp_ramp.color_ramp.elements[1].color = (0.0, 0.0, 0.0, 1.0)
+    nt.links.new(sp_sep.outputs["X"], sp_ramp.inputs["Fac"])
+
+    sp_dir = nt.nodes.new("ShaderNodeMath")
+    sp_dir.operation = 'SUBTRACT'
+    sp_dir.name = "SplitShadowFlip"
+    sp_dir.inputs[0].default_value = 0.0
+    nt.links.new(sp_ramp.outputs["Color"], sp_dir.inputs[1])
+
+    sp_abs = nt.nodes.new("ShaderNodeMath")
+    sp_abs.operation = 'ABSOLUTE'
+    nt.links.new(sp_dir.outputs["Value"], sp_abs.inputs[0])
+
+    sp_gain = nt.nodes.new("ShaderNodeMath")
+    sp_gain.operation = 'MULTIPLY'
+    sp_gain.name = "SplitShadowGain"
+    sp_gain.inputs[1].default_value = 0.0
+    nt.links.new(sp_abs.outputs["Value"], sp_gain.inputs[0])
+
+    sp_tint = nt.nodes.new("ShaderNodeMix")
+    sp_tint.data_type = 'RGBA'
+    sp_tint.blend_type = 'MULTIPLY'
+    sp_tint.inputs["B"].default_value = (0.28, 0.30, 0.38, 1.0)
+    nt.links.new(sp_gain.outputs["Value"], sp_tint.inputs["Factor"])
+    nt.links.new(styled_head_col, sp_tint.inputs["A"])
+
     em = nt.nodes.new("ShaderNodeEmission")
-    nt.links.new(styled_head_col, em.inputs["Color"])
+    nt.links.new(sp_tint.outputs["Result"], em.inputs["Color"])
     nt.links.new(cur_alp, fmix.inputs["Fac"])
     nt.links.new(tr.outputs["BSDF"], fmix.inputs[1])
     nt.links.new(em.outputs["Emission"], fmix.inputs[2])
     nt.links.new(fmix.outputs["Shader"], out.inputs["Surface"])
     obj.data.materials.append(mat)
-    return obj, facs, keys[0], sh_gain.inputs[1], sh_tint.inputs["B"]
+    return obj, facs, keys[0], sh_gain.inputs[1], sh_tint.inputs["B"], sp_gain.inputs[1], sp_dir.inputs[0]
 
 
 def set_head_state(facs, active_state, frame):
@@ -512,8 +580,9 @@ def set_head_state(facs, active_state, frame):
 
 def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.0, arm_prop=None):
     sp = CHAR_SPECS[cid]
+    torso_path = sp.get("torso_path") or os.path.join(V3_DIR, f"{cid}_torso.png")
     torso = make_iroshitei_plane(
-        f"{cid}_Torso", os.path.join(V3_DIR, f"{cid}_torso.png"),
+        f"{cid}_Torso", torso_path,
         sp["w"], sp["h"], iro_cfg, loc=(x, y, z), pivot_uv=(0.5, 0.15)
     )
     arm_obj = None
@@ -527,11 +596,11 @@ def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.
                 loc=((puv[0] - 0.5) * sp["w"], -0.04, (puv[1] - 0.15) * sp["h"]), pivot_uv=puv
             )
             arm_obj.parent = torso
-    head, facs, base_st, sh_gain_sock, sh_col_sock = make_iroshitei_head(
+    head, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock = make_iroshitei_head(
         f"{cid}_Head", cid, sp["states"], sp["w"], sp["h"], sp["neck_uv"],
         torso, iro_cfg, eye_uv_cfg=sp.get("eye_shadow_uv")
     )
-    return torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock
+    return torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock
 
 
 def compute_camera_rig(shot: dict, lens_mm: float = 50.0) -> tuple:
@@ -810,10 +879,10 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             else:
                 x_pos = pos_map[i_c]
             y_pos = 0.05 * i_c
-            torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock = spawn_studio_char(
+            torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock = spawn_studio_char(
                 cid, x_pos, -0.05, iro_cfg, y=y_pos, arm_prop=cs.get("arm_prop")
             )
-            actors[cid] = (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock)
+            actors[cid] = (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock)
 
         aref = shot.get("audio_ref", "")
         lid = aref[:-2] if (aref.endswith("_A") or aref.endswith("_B")) else aref
@@ -835,7 +904,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
         if tf >= 88:
             blink_centers.append(rng.randint(int(tf * 0.65), tf - 10))
 
-        for cid, (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock) in actors.items():
+        for cid, (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock) in actors.items():
             speaks = (bool(cs.get("lip_sync", False)) and lspk == cid)
             emo_start = cs.get("emotion_start", "neutral")
             emo_end = cs.get("emotion_end", emo_start)
@@ -843,6 +912,13 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             lean_dir = cs.get("lean_dir", "none")
             micro_gest = cs.get("micro_gesture", "none")
             phase = rng.uniform(0.0, 3.14)
+
+            split_sh = cs.get("split_shadow") or shot.get("split_shadow", "none")
+            if split_sh in ("left", "right"):
+                sp_flip_sock.default_value = 0.0 if split_sh == "left" else 1.0
+                sp_gain_sock.default_value = 0.72
+            else:
+                sp_gain_sock.default_value = 0.0
 
             if "angry" in (emo_start, emo_end) or "cold_glare" in (emo_start, emo_end):
                 ar, ag, ab = iro_cfg["angry_shadow"]
@@ -992,6 +1068,9 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
         imp_f = action_impact_f if action_impact_f is not None else (3 if int(shot.get("_fade_in_f", 0)) > 0 else 1)
         add_impact_flash_plane(cm_x, fg_y, cm_z, tf, impact_frame=imp_f)
 
+    if shot.get("visual_effect") == "heartbeat_eye_flare" and not is_title:
+        add_heartbeat_flare_plane(cm_x, fg_y, cm_z, tf)
+
     loc_cap_obj = None
     loc_cap = shot.get("location_time_caption", "").strip()
     cap_png = os.path.join(out_root, f"_cap_{sid}.png")
@@ -1016,6 +1095,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
 
     cam_d = bpy.data.cameras.new("StudioCam")
     cam_d.type, cam_d.lens = 'PERSP', lens_mm
+    cam_d.sensor_fit = 'HORIZONTAL'
     cam_o = bpy.data.objects.new("StudioCam", cam_d)
     bpy.context.scene.collection.objects.link(cam_o)
     bpy.context.scene.camera = cam_o
@@ -1063,7 +1143,8 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     scene = bpy.context.scene
     scene.render.fps = fps
     scene.frame_start, scene.frame_end, scene.frame_step = 1, tf, 2
-    scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
+    scene.render.resolution_x = int(CANVAS_SPEC.get("width", 1920))
+    scene.render.resolution_y = int(CANVAS_SPEC.get("height", 1080))
     scene.render.resolution_percentage = 100
     scene.render.engine = 'BLENDER_EEVEE'
     if hasattr(scene, 'eevee') and hasattr(scene.eevee, 'taa_render_samples'):
@@ -1079,9 +1160,10 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     print(f"[UniversalRenderer] ✓ {sid} (lens={int(lens_mm)}mm, mood={mood}, {tf}f={tf/float(fps):.3f}s)")
 
 
-def init_project_context(proj_dir: str):
-    global PROJ_CFG, ENV_DIR, V3_DIR, V6_DIR, COMMON_SPR, CHAR_SPECS, INSERT_CFG
+def init_project_context(proj_dir: str, ep_meta: dict = None):
+    global PROJ_CFG, CANVAS_SPEC, ENV_DIR, V3_DIR, V6_DIR, COMMON_SPR, CHAR_SPECS, INSERT_CFG
     PROJ_CFG = load_project_config(proj_dir)
+    CANVAS_SPEC = resolve_canvas_spec(PROJ_CFG, ep_meta)
     ENV_DIR = PROJ_CFG["paths"]["environments"]
     V3_DIR = PROJ_CFG["paths"]["v3_rig"]
     V6_DIR = PROJ_CFG["paths"]["v6_rig"]
@@ -1109,7 +1191,7 @@ def main():
     proj_dir = proj_dir or bdata.get("project_dir") or os.environ.get("ANIME_PROJECT_DIR")
     if not proj_dir:
         proj_dir = resolve_project_dir(episode_json=batch_json)
-    init_project_context(proj_dir)
+    init_project_context(proj_dir, ep_meta=bdata.get("canvas") or bdata)
     env = load_lipsync_env(master_wav, bdata.get("line_frame_spans", []), fps=int(PROJ_CFG.get("fps", 24)))
     for i_s, sh in enumerate(bdata["shots"]):
         render_shot(sh, i_s, env, out_root)

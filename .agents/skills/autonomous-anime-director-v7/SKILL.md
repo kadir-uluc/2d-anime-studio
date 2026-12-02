@@ -68,8 +68,8 @@ Kırılan kadeh, imzalanan sözleşme veya masaya bırakılan kutu gibi değişi
 ### 8. Sabit Z Ekseni Fiziği (`Genga + Hold` — Sıfır Dikey Zıplama) ve Disk Koruması
 Karakterlerde dikey zıplama (`scale.z` salınımı, yürümede `dz` zıplaması, konuşma genliğiyle kafa sallama) kesinlikle yasaktır (`torso.scale.z = 1.0`, sabit kamera `Z`). Her plan MP4'e çevrilir çevrilmez geçici PNG klasörü silinir.
 
-### 9. YouTube `1920x1080` (16:9) + Otomatik `1080x1920` (9:16) Teaser Shorts (`<= 30 sn`)
-Ana bölümü `1920x1080` (merkez `9:16` güvenli alanda) üret; işaretlenen 2–3 `shorts_hook_clip` kesitini **en fazla `30 sn` (`18–30 sn`)** olacak şekilde **altyazısız ham kliplerden** konuşmacı takipli `1080x1920` olarak çıkar. Shorts'lar tek uzun sahne yerine **bölümün farklı anlarından merak uyandırıcı montaj kesitleri** (*Şok kancası → Çatışma/İroni → Cevapsız soru/Cliffhanger*) içerebilir; sonunu asla ele vermez.
+### 9. Belgeden Gelen Görüntü Oranı (`aspect_ratio`) ve İsteğe Bağlı Shorts (`<= 30 sn`)
+Ana bölümün görüntü oranı (`16:9`, `2.39:1` anamorphic, `2.39:1_letterbox` vb.) sabitlenmez; doğrudan projenin **Pitch/Character Bible** belgelerinde ne yazıyorsa `project_config.json` ve bölüm JSON'una o yazılır. `export_shorts: true` (veya `shorts_hook_clip` / `shorts_hooks`) tanımlıysa işaretlenen `18–30 sn` kesitler altyazısız ham videodan `1080x1920` olarak çıkarılır.
 
 ---
 

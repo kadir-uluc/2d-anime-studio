@@ -78,10 +78,9 @@ Characters MUST NEVER teleport abruptly from one location/time (e.g., a ballroom
 * Pass the **Master Character Sheet descriptor verbatim** whenever invoking `image-generator`.
 * **STRICT ANTI-CROP-UPSCALE RULE:** NEVER crop and upscale a small region from a character sprite to fake an `ECU` or `cutaway_insert`. Generate every `cutaway_insert` as a native `16:9` (`1920x1080`) 2D anime illustration matching the room's table surface, lighting, and character sleeves/hands.
 
-### 7. YouTube Monetization Format (`1920x1080` 16:9 Master + Auto-Exported `1080x1920` 9:16 Hook Shorts)
-* **Main Monetizable Episode:** Render at `1920x1080` (`24 FPS` On-Twos, `BLENDER_EEVEE`) staged inside `16:9_center_safe_9:16` (`Two-Shot` characters at `x = ±1.70`, `OTS` speakers at `x = ±0.65`) and export to `output/<episode>_en_1920x1080.mp4`.
-* **Mandatory 2–3 Viral Teaser Shorts (`<= 30s` HARD CAP):** Mark `2` or `3` punchy curiosity-sparking hooks (`18s–30s` MAX, never `31s+`) using `"shorts_hook_clip": true` and `"shorts_clip_id": "SHORTS_01" | "SHORTS_02" | "SHORTS_03"`. Shorts MAY combine non-contiguous montage excerpts from across the episode (e.g., `Cold Open shock flash -> Boardroom slam -> Cliffhanger question`), stopping right before revealing the resolution so viewers click through to the full episode!
-* **Unclipped Subtitle Shorts Export Pipeline:** Slice each `shorts_clip_id` time range from the **unsubtitled `raw_video.mp4`** (NEVER from the already-subtitled 16:9 MP4!), apply `crop=608:1080:(1920-608)/2:0,scale=1080:1920`, mux the exact master audio slice, and burn **dedicated `9:16`-wrapped subtitles** (`FontSize=12,MarginL=24,MarginR=24,MarginV=48`) into `output/shorts/`.
+### 7. Document-Driven Aspect Ratio & Optional Shorts (`aspect_ratio` From Design Bibles)
+* **Main Episode Canvas:** NEVER hardcode `16:9` or `9:16` across projects. Read `aspect_ratio` directly from the project's Pitch Bible / Character Bible into `project_config.json` and the episode JSON (`"16:9"`, `"2.39:1"` native `1920x804`, `"2.39:1_letterbox"` `1920x1080`, etc.).
+* **Optional Teaser Shorts (`<= 30s` HARD CAP when `export_shorts: true`):** Only slice `1080x1920` `9:16` Shorts when enabled by the project's config/format (`export_shorts: true` or `shorts_hooks` present); when enabled, keep hooks `18s–30s` MAX from the unsubtitled master video with dedicated `9:16`-wrapped subtitles.
 
 ### 8. Cinematic Blocking, Rhythm & Grounded State Persistence
 * **>=70% Multi-Character / OTS Depth:** At least 70% of dialogue cuts frame 2+ characters (`two_shot` or `over_the_shoulder` with blurred character shoulder silhouette in foreground DOF). Solo `intense_push` close-ups are reserved strictly for peak shock beats (`<= 2.2s`).

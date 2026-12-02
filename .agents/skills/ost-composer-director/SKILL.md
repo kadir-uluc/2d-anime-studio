@@ -20,7 +20,7 @@ Dizide tüm sahnelerde tek bir müzik çalması yerine, sahnenin duygusal atmosf
 | `ost_tension_betrayal.wav` | `dramatic_rim`, `warm_tension` | Koyu çello ostinato, gergin piyano, yüzleşme ve gerilim |
 | `ost_climax_revelation.wav` | `rainy_blue` | Dramatik orkestral doruk, fırtına ve kırılma anı |
 
-> **Proje Bazlı Özelleştirme:** Her seri kendi `project_config.json` dosyasında `ost_mood_map` ve `ost_prompts` tanımlayarak tamamen seriye özgü tema adları ve müzik direktifleri kullanabilir (`--project <proje_dizini>`).
+> **Proje Bazlı Özelleştirme (Belgeden Üretime):** Her seri kendi `OST Guide` belgesi ve `project_config.json` dosyası içinde `ost_mood_map`, `ost_cues` (bölüm + zaman damgası bazlı cue haritası) ve `ost_prompts` (karakter leitmotif'leri + bölüm varyasyonları) tanımlayarak seriye özgü müzik direktiflerini kullanabilir (`--project <proje_dizini>`).
 
 ## Kullanım Prosedürü
 
@@ -33,6 +33,6 @@ Dizide tüm sahnelerde tek bir müzik çalması yerine, sahnenin duygusal atmosf
    python3 ".agents/skills/ost-composer-director/scripts/generate_ost_themes.py" --project projects/<series_slug>
    ```
    * Not: İsterseniz kendi hazırladığınız enstrümantal `.wav` dosyalarını aynı isimlerle `<proje>/audio/ost/` içine bırakabilirsiniz; mevcut dosyalar asla üzerine yazılmaz.
-3. **Otomatik Çoklu OST Miksajı (`engine/pipeline.py`):**
-   * `build_adaptive_ost_bed()` her planın `lighting_mood` bilgisini okuyarak ilgili OST dosyasını seçer, sahne geçişlerinde `1.6 sn` yumuşak crossfade ile birleştirir ve `Stem 2` (Auto-Ducked BGM) kanalına verir.
+3. **Otomatik Çoklu OST & Audio Vacuum Miksajı (`engine/pipeline.py`):**
+   * `build_adaptive_ost_bed()` önce planın **`ost_cue`** değerini, yoksa `lighting_mood` -> `ost_mood_map` eşlemesini okuyarak ilgili OST dosyasını seçer, sahne geçişlerinde `1.6 sn` yumuşak crossfade ile birleştirir ve `audio_vacuum: true` anlarında 1 karede `0 dB`'e keser.
    * `audio/ost/` içinde eksik tema varsa otomatik olarak `project_config.json` içindeki `default_bgm` (veya sessiz katman) kullanılır (render asla çökmez).

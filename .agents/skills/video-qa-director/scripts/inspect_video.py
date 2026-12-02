@@ -24,11 +24,22 @@ def main():
     ap.add_argument("video", help="Denetlenecek MP4 dosya yolu")
     ap.add_argument("--out-dir", required=True, help="Çıkarılacak PNG karelerin klasörü")
     ap.add_argument("--frames", type=int, default=8, help="Çıkarılacak kare sayısı (varsayılan: 8)")
+    ap.add_argument("--manifest", help="Opsiyonel *_manifest.json (hedef aspect_ratio ve bilinçli audio_vacuum pencerelerini doğrular)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.video):
         sys.exit(f"[QA_ERROR] Video bulunamadı: {args.video}")
     os.makedirs(args.out_dir, exist_ok=True)
+
+    vacuum_windows = []
+    expected_canvas = None
+    if args.manifest and os.path.isfile(args.manifest):
+        with open(args.manifest, encoding="utf-8") as mf:
+            mdata = json.load(mf)
+        expected_canvas = mdata.get("canvas")
+        for sh in mdata.get("shots", []):
+            if sh.get("audio_vacuum"):
+                vacuum_windows.append((float(sh.get("start_s", 0.0)), float(sh.get("end_s", 0.0))))
 
     # 1. ffprobe stream & container info
     pr = run_cmd([FFPROBE, "-v", "error", "-show_format", "-show_streams", "-of", "json", args.video])
@@ -66,7 +77,12 @@ def main():
         for a, b, c in re.findall(r"black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)", err)
     ]
     silences = [
-        {"start": float(a), "dur": float(b)}
+        {
+            "start": max(0.0, round(float(a) - float(b), 3)),
+            "end": float(a),
+            "dur": float(b),
+            "intentional_vacuum": any(v0 <= float(a) <= v1 + 0.5 for v0, v1 in vacuum_windows),
+        }
         for a, b in re.findall(r"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", err)
     ]
 
@@ -82,10 +98,12 @@ def main():
         if os.path.isfile(out_png):
             extracted.append({"time_sec": round(ts, 2), "path": out_png})
 
+    res_str = f"{v_stream['width']}x{v_stream['height']}" if v_stream else "NONE"
     report = {
         "video": os.path.abspath(args.video),
         "size_mb": size_mb,
-        "resolution": f"{v_stream['width']}x{v_stream['height']}" if v_stream else "NONE",
+        "resolution": res_str,
+        "expected_canvas": expected_canvas,
         "fps": fps,
         "video_dur_sec": round(v_dur, 3),
         "audio_dur_sec": round(a_dur, 3),

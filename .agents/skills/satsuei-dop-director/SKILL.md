@@ -29,6 +29,7 @@ Render başlamadan **önce** bölüm JSON'unu sinematografi açısından denetle
    * **Aksiyon & Çatışma Kontrastı:** Art arda aynı ölçekte kalma; geniş ve dar planları çaprazla (`low_angle` + `medium_shot` hazırlık → `extreme_close_up` `110mm` vuruş/şok göz anı → `two_shot` / `cutaway_insert` + `dutch_angle` etki).
    * **Diyalog Monotonluğunu Kırma (`Max 4.5 sn` + 180° Aks + Tepki Kesmesi):** `4.5 sn`'den uzun tek plan bırakma (`_A`/`_B` böl); 180° aksını koru; `OTS` konuşmacı cümlesinin en vurucu yerinde dinleyicinin `MCU` tepkisine (`listener_reaction`) kes.
    * **Kompozisyon (`1/3 Kuralı + Bakış Boşluğu / Lead Room`):** Karakter sağa bakıyorsa sol 1/3'te, sola bakıyorsa sağ 1/3'te konumlandır; `camera_angle` (`eye_level`, `low_angle`, `high_angle`, `dutch_angle`) ve `camera_motion` (`auto`, `track_back`, `tilt_up`, `tilt_down`, `static`) ile duyguyu güçlendir.
+   * **Belgeden Gelen Oran & Işık Kuralları:** Kadraj oranı (`aspect_ratio`: `2.39:1`, `16:9` vb.) ve görsel ışık kuralları projenin kendi `Pitch/Character Bible` belgelerinden okunur. Uygun yerlerde **`split_shadow` (`left`/`right` chiaroscuro yarım-yüz gölgesi)** ve **`visual_effect: "heartbeat_eye_flare"`** makro göz nabzı parlamasını uygula.
    * **Darbe Kareleri (`impact_frame: true`):** Tokat, kadeh kırılması, masaya dosya vurma veya doruk şok anlarında 2 karelik siyah-beyaz kontrast darbe flaşı (`impact_frame`) ve `camera_shake` kullan.
 
 3. **Yönetmen Değerlendirmesi & İyileştirme Önerisi (Türkçe):**

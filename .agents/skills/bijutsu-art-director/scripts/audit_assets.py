@@ -19,7 +19,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..",
 ENGINE_DIR = os.path.join(ROOT, "engine")
 if ENGINE_DIR not in sys.path:
     sys.path.insert(0, ENGINE_DIR)
-from studio_config import load_project_config, resolve_project_dir  # noqa: E402
+from studio_config import discover_character_specs, load_project_config, resolve_project_dir  # noqa: E402
 
 
 def _resolve_cli_dirs():
@@ -31,10 +31,11 @@ def _resolve_cli_dirs():
             proj_arg = sys.argv[idx_p + 1]
     proj_dir = resolve_project_dir(episode_json=ep_arg, project_dir=proj_arg)
     cfg = load_project_config(proj_dir)
-    return proj_dir, cfg, cfg["paths"]["environments"], cfg["paths"]["v3_rig"], cfg["paths"]["v6_rig"]
+    char_specs = discover_character_specs(cfg)
+    return proj_dir, cfg, char_specs, cfg["paths"]["environments"], cfg["paths"]["v3_rig"], cfg["paths"]["v6_rig"]
 
 
-PROJ, CFG, ENV_DIR, V3_DIR, V6_DIR = _resolve_cli_dirs()
+PROJ, CFG, CHAR_SPECS, ENV_DIR, V3_DIR, V6_DIR = _resolve_cli_dirs()
 
 EMO_TO_SPRITE = {
     "neutral": "neutral",
@@ -123,25 +124,30 @@ def main():
         for cs in sh.get("character_states", []):
             cid = cs["character"]
             used_chars.add(cid)
-            for req in (f"{cid}_torso.png", f"{cid}_head_neutral.png", f"{cid}_head_mid.png",
-                        f"{cid}_head_open.png", f"{cid}_head_blink.png", f"{cid}_head_half_blink.png"):
-                if not os.path.isfile(os.path.join(V3_DIR, req)):
-                    missing_core_sprites.add(req)
+            sp = CHAR_SPECS.get(cid, {})
+            torso_p = sp.get("torso_path") or os.path.join(V3_DIR, f"{cid}_torso.png")
+            if not os.path.isfile(torso_p):
+                missing_core_sprites.add(os.path.basename(torso_p))
+            states_map = sp.get("states", {})
+            for req_st in ("neutral", "mid", "open", "blink", "half_blink"):
+                st_p = states_map.get(req_st) or os.path.join(V3_DIR, f"{cid}_head_{req_st}.png")
+                if not os.path.isfile(st_p):
+                    missing_core_sprites.add(os.path.basename(st_p))
             for emo_k in ("emotion_start", "emotion_end"):
-                sp = EMO_TO_SPRITE.get(cs.get(emo_k, "neutral"), "neutral")
-                fn = f"{cid}_head_{sp}.png"
-                if not os.path.isfile(os.path.join(V3_DIR, fn)):
-                    optional_emotion_fallbacks.add(fn)
+                sp_st = EMO_TO_SPRITE.get(cs.get(emo_k, "neutral"), "neutral")
+                fn_p = states_map.get(sp_st) or os.path.join(V3_DIR, f"{cid}_head_{sp_st}.png")
+                if not os.path.isfile(fn_p):
+                    optional_emotion_fallbacks.add(os.path.basename(fn_p))
             arm_p = cs.get("arm_prop")
             if arm_p and not os.path.isfile(os.path.join(V3_DIR, arm_p)):
                 missing_props.add(f"arm:{arm_p}")
 
     sprite_alpha_holes = []
     for cid in sorted(used_chars):
-        p = os.path.join(V3_DIR, f"{cid}_head_neutral.png")
+        p = CHAR_SPECS.get(cid, {}).get("states", {}).get("neutral") or os.path.join(V3_DIR, f"{cid}_head_neutral.png")
         n_h = count_interior_alpha_holes(p)
         if n_h > 10:
-            sprite_alpha_holes.append({"file": f"{cid}_head_neutral.png", "transparent_pixels": n_h})
+            sprite_alpha_holes.append({"file": os.path.basename(p), "transparent_pixels": n_h})
 
     report = {
         "episode": ep.get("episode", "UNKNOWN"),

@@ -14,13 +14,13 @@ description: >-
 
 1. **Teknik & Kare Çıkarma Betiğini Çalıştır:**
    ```bash
-   python3 ".agents/skills/video-qa-director/scripts/inspect_video.py" "<video_mp4_yolu>" --out-dir "<gecici_klasor>" --frames 8
+   python3 ".agents/skills/video-qa-director/scripts/inspect_video.py" "<video_mp4_yolu>" --out-dir "<gecici_klasor>" --frames 8 [--manifest "<output>/<ep>_manifest.json"]
    ```
    Betik şu ölçümleri JSON + özet olarak verir:
-   * Çözünürlük, FPS, codec, video süresi, ses süresi ve **A/V kayma farkı (`av_drift_sec`)**
+   * Çözünürlük (proje belgelerindeki `aspect_ratio` hedefi ile karşılaştırılır), FPS, codec, video süresi, ses süresi ve **A/V kayma farkı (`av_drift_sec`)**
    * **Entegre ses seviyesi (`I` LUFS)** ve **True Peak (`TP` dBTP)** (`hedef: -14.0 ± 1.5 LUFS`, `TP <= -0.5 dBTP`)
    * **Siyah kare tespiti (`blackdetect`)** — beklenmeyen 0.5 sn+ siyah boşluklar
-   * **Uzun sessizlik tespiti (`silencedetect`)** — 2.5 sn+ ölü sessizlikler
+   * **Uzun sessizlik tespiti (`silencedetect`)** — 2.5 sn+ ölü sessizlikler (`--manifest` verilirse `audio_vacuum: true` olan bilinçli dramatik sessizlikleri `intentional_vacuum: true` olarak ayırır)
    * Video boyunca eşit aralıklı (veya sahne değişimlerinden) PNG kareler (`frame_01.png` ... `frame_NN.png`)
 
 2. **Görsel Kare İncelemesi (`read_file` ile):**

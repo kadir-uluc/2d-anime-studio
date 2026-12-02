@@ -30,6 +30,7 @@ from studio_config import (  # noqa: E402
     DEFAULT_FFMPEG,
     discover_character_specs,
     load_project_config,
+    resolve_canvas_spec,
     resolve_ost_path,
     resolve_project_dir,
 )
@@ -114,8 +115,9 @@ def base_lid(aref: str) -> str:
 FLOATING_CUTOUT_BLACKLIST = set()
 
 
-def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict) -> dict:
+def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict, char_specs: dict = None) -> dict:
     v3_dir = cfg["paths"]["v3_rig"]
+    char_specs = char_specs or {}
     blacklist = FLOATING_CUTOUT_BLACKLIST | set(cfg.get("blacklisted_fg_tags", []))
     coc_fixes = 0
     dlg_cuts = 0
@@ -136,7 +138,8 @@ def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict) -> dict:
         tts_t = sh.get("dialogue", {}).get("tts_text", "")
         for cs in sh.get("character_states", []):
             cid = cs["character"]
-            assert os.path.exists(os.path.join(v3_dir, f"{cid}_torso.png")), f"[Sakkan_COC] Missing torso for {cid} in {v3_dir}"
+            t_path = char_specs.get(cid, {}).get("torso_path") or os.path.join(v3_dir, f"{cid}_torso.png")
+            assert os.path.exists(t_path), f"[Sakkan_COC] Missing torso for {cid} ({t_path})"
             if (is_vo or is_listener) and cs.get("lip_sync"):
                 cs["lip_sync"] = False
                 coc_fixes += 1
@@ -167,8 +170,8 @@ def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict) -> dict:
     return report
 
 
-def build_caption_overlay_png(caption_text: str, out_png: str):
-    W, H = 1920, 1080
+def build_caption_overlay_png(caption_text: str, out_png: str, width: int = 1920, height: int = 1080):
+    W, H = int(width), int(height)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     try:
@@ -187,7 +190,8 @@ def build_caption_overlay_png(caption_text: str, out_png: str):
     tw = max(w1, w2)
     pad_x = 34
     bx0, bx1 = (W - tw) // 2 - pad_x, (W + tw) // 2 + pad_x
-    by0, by1 = 855, 955
+    by0 = int(H * 0.78)
+    by1 = by0 + 100
     d.rounded_rectangle([bx0, by0, bx1, by1], radius=10, fill=(10, 14, 24, 218), outline=(212, 182, 118, 240), width=2)
     d.text((W // 2, by0 + 28), time_part, fill=(175, 222, 255, 255), font=f_top, anchor="mm")
     d.line([(bx0 + 28, by0 + 48), (bx1 - 28, by0 + 48)], fill=(212, 182, 118, 145), width=1)
@@ -310,6 +314,27 @@ def synth_dramatic_sfx(sr: int, total_samples: int, events: list) -> list:
                 v = 11500 * env * (0.48 * math.sin(math.tau * 78 * t) + 0.32 * math.sin(math.tau * 155 * t) + 0.20 * math.sin(math.tau * 980 * t))
                 vals.append(v)
             add_at(t0, vals)
+        elif kind == "tinnitus_8khz":
+            n = int(2.6 * sr)
+            add_at(t0, [2600 * math.sin(math.pi * (i / n)) * math.sin(math.tau * 8000 * i / sr) for i in range(n)])
+        elif kind == "gear_tick":
+            for k in range(3):
+                n = int(0.06 * sr)
+                add_at(t0 + k * 0.24, [7200 * math.exp(-42.0 * i / sr) * (0.6 * math.sin(math.tau * 3400 * i / sr) + 0.4 * math.sin(math.tau * 5100 * i / sr)) for i in range(n)])
+        elif kind in ("gunshot", "match_strike", "door_slam", "gavel_slam"):
+            n = int((0.55 if kind in ("gunshot", "door_slam") else 0.28) * sr)
+            decay = 9.0 if kind == "gunshot" else 14.0
+            peak = 22000 if kind == "gunshot" else 16000
+            add_at(t0, [(random.uniform(-1, 1) * peak * math.exp(-decay * i / sr)) + 9000 * math.sin(math.tau * 95 * i / sr) * math.exp(-12.0 * i / sr) for i in range(n)])
+        elif kind == "handcuff_clack":
+            for off in (0.0, 0.14):
+                n = int(0.08 * sr)
+                add_at(t0 + off, [10500 * math.exp(-36.0 * i / sr) * (0.5 * math.sin(math.tau * 3900 * i / sr) + 0.5 * random.uniform(-1, 1)) for i in range(n)])
+        elif kind == "heartbeat_vacuum":
+            for k in range(4):
+                for off in (0.0, 0.28):
+                    n = int(0.24 * sr)
+                    add_at(t0 + k * 0.92 + off, [15500 * math.sin(math.tau * 60 * i / sr) * math.exp(-13.0 * i / sr) for i in range(n)])
     return [max(-32000, min(32000, int(x))) for x in buf]
 
 
@@ -317,44 +342,68 @@ def build_foley_and_ambience_stem(sr: int, total_samples: int, shots_meta: list,
     rng = random.Random(707)
     amb = [0.0] * total_samples
     lp_rain, lp_room = 0.0, 0.0
+    vacuum_spans = []
+
+    amb_presets = {
+        "rain_soft": (320.0, 0.11, True),
+        "rain_heavy": (640.0, 0.22, True),
+        "rain_muffled_interior": (75.0, 0.03, True),
+        "rain_mud": (480.0, 0.16, True),
+        "wind_night": (260.0, 0.06, False),
+        "boiler_rumble": (340.0, 0.04, False),
+        "cavern_drip": (110.0, 0.03, False),
+        "room_dry": (0.0, 0.0, False),
+        "room_quiet": (125.0, 0.04, False),
+    }
 
     for idx, sm in enumerate(shots_meta):
         i0 = max(0, int(sm["start_s"] * sr))
         i1 = min(total_samples, int(sm["end_s"] * sr))
+        if sm.get("audio_vacuum"):
+            vacuum_spans.append((i0, i1))
+            sfx_events.append(("heartbeat_vacuum", sm["start_s"] + 0.04))
+            continue
+
         mood = sm.get("mood", "luxury_night")
         loc = sm.get("loc", "")
-        is_rainy = (mood == "rainy_blue") or any(k in loc for k in ("RAIN", "STORM", "HARBOR", "DOCK", "BRIDGE", "CEMETERY"))
-        is_night_wind = (mood in ("luxury_night", "dramatic_rim")) and any(k in loc for k in ("EXT_", "ROOF", "OVERLOOK", "ALLEY", "TERRACE"))
-
-        if is_rainy:
-            amp, coef = 420.0, 0.14
-        elif is_night_wind:
-            amp, coef = 260.0, 0.06
-        else:
-            amp, coef = 135.0, 0.04
-
-        fade_len = min(int(0.08 * sr), max(1, (i1 - i0) // 4))
-        for i in range(i0, i1):
-            env = 1.0
-            if i - i0 < fade_len:
-                env = (i - i0) / fade_len
-            elif i1 - i < fade_len:
-                env = (i1 - i) / fade_len
-            raw = rng.uniform(-1.0, 1.0) * amp * env
-            if is_rainy:
-                lp_rain = (1.0 - coef) * lp_rain + coef * raw
-                amb[i] += lp_rain
+        prof = sm.get("ambience_profile")
+        if not prof:
+            if (mood == "rainy_blue") or any(k in loc for k in ("RAIN", "STORM", "HARBOR", "DOCK", "BRIDGE", "CEMETERY")):
+                prof = "rain_soft"
+            elif (mood in ("luxury_night", "dramatic_rim")) and any(k in loc for k in ("EXT_", "ROOF", "OVERLOOK", "ALLEY", "TERRACE")):
+                prof = "wind_night"
             else:
-                lp_room = (1.0 - coef) * lp_room + coef * raw
-                amb[i] += lp_room
+                prof = "room_quiet"
+        amp, coef, is_rain_mode = amb_presets.get(prof, (125.0, 0.04, False))
+
+        if amp > 0.0:
+            fade_len = min(int(0.08 * sr), max(1, (i1 - i0) // 4))
+            for i in range(i0, i1):
+                env = 1.0
+                if i - i0 < fade_len:
+                    env = (i - i0) / fade_len
+                elif i1 - i < fade_len:
+                    env = (i1 - i) / fade_len
+                raw = rng.uniform(-1.0, 1.0) * amp * env
+                if is_rain_mode:
+                    lp_rain = (1.0 - coef) * lp_rain + coef * raw
+                    amb[i] += lp_rain
+                else:
+                    lp_room = (1.0 - coef) * lp_room + coef * raw
+                    amb[i] += lp_room
 
         sfx_tag = sm.get("sfx") or ""
         if idx > 0 and sm.get("cstyle") == "establishing_wide" and sfx_tag in ("", "none"):
-            sfx_events.append(("city_wind" if is_rainy or is_night_wind else "footsteps_marble", sm["start_s"] + 0.05))
+            sfx_events.append(("city_wind" if is_rain_mode or prof == "wind_night" else "footsteps_marble", sm["start_s"] + 0.05))
         if (not loc.startswith("ENV_")) and (not loc.startswith("TITLE_")) and sfx_tag in ("", "none"):
             sfx_events.append(("insert_focus_whoosh", sm["start_s"] + 0.02))
         if sm.get("has_shock_sfx") and sfx_tag in ("", "none"):
             sfx_events.append(("anime_shock_sting", sm["start_s"] + 0.02))
+
+    # Instant 1-frame (0 dB) hard drop of ambient foley during Audio Vacuum windows
+    for v0, v1 in vacuum_spans:
+        for i in range(max(0, v0), min(total_samples, v1)):
+            amb[i] = 0.0
 
     sfx_buf = synth_dramatic_sfx(sr, total_samples, sfx_events)
     return [max(-32000, min(32000, int(amb[i] + sfx_buf[i]))) for i in range(total_samples)]
@@ -419,8 +468,13 @@ def build_adaptive_ost_bed(sr: int, total_samples: int, shots_meta: list, cfg: d
     }
     mood_to_ost.update(custom_map)
 
+    candidate_themes = set(mood_to_ost.values()) | set(cfg.get("ost_prompts", {}).keys())
+    for sm in shots_meta:
+        if sm.get("ost_cue"):
+            candidate_themes.add(sm["ost_cue"])
+
     loaded_themes = {}
-    for theme_name in set(mood_to_ost.values()):
+    for theme_name in candidate_themes:
         p = resolve_ost_path(theme_name, cfg)
         if p:
             tsr, tsmp = read_wav_mono(p)
@@ -438,12 +492,16 @@ def build_adaptive_ost_bed(sr: int, total_samples: int, shots_meta: list, cfg: d
 
     default_theme = next(iter(loaded_themes.keys()))
     theme_per_sample = [default_theme] * total_samples
+    vacuum_spans = []
     for sm in shots_meta:
-        t_name = mood_to_ost.get(sm["mood"], default_theme)
+        cue_name = sm.get("ost_cue")
+        t_name = cue_name if (cue_name and cue_name in loaded_themes) else mood_to_ost.get(sm["mood"], default_theme)
         if t_name not in loaded_themes:
             t_name = default_theme
         i0 = max(0, min(total_samples, int(sm["start_s"] * sr)))
         i1 = max(0, min(total_samples, int(sm["end_s"] * sr)))
+        if sm.get("audio_vacuum"):
+            vacuum_spans.append((i0, i1))
         for idx in range(i0, i1):
             theme_per_sample[idx] = t_name
 
@@ -468,6 +526,11 @@ def build_adaptive_ost_bed(sr: int, total_samples: int, shots_meta: list, cfg: d
             bed[i] += src[i % n_src] * max(0.0, min(1.0, w))
         cur_start = cur_end
 
+    # Instant 1-frame Audio Vacuum score mute
+    for v0, v1 in vacuum_spans:
+        for i in range(max(0, v0), min(total_samples, v1)):
+            bed[i] = 0.0
+
     write_wav_mono(out_ost_wav, sr, [int(max(-32000, min(32000, x))) for x in bed])
     print(f"[Multi-OST Composer] ✓ Seamless dynamic OST bed compiled -> {out_ost_wav}")
     return out_ost_wav
@@ -488,12 +551,13 @@ def produce_episode(
     ep_json_path: str,
     audio_dir: str = None,
     bgm_wav: str = None,
-    out_16x9: str = None,
+    out_master: str = None,
     shorts_dir: str = None,
     project_dir: str = None,
     work_tag: str = None,
     workers: int = 6,
     skip_render: bool = False,
+    skip_shorts: bool = False,
 ):
     proj_dir = resolve_project_dir(episode_json=ep_json_path, project_dir=project_dir)
     cfg = load_project_config(proj_dir)
@@ -505,6 +569,7 @@ def produce_episode(
         ep = json.load(f)
     raw_shots = ep["shots"]
     ep_stem = os.path.splitext(os.path.basename(ep_json_path))[0].lower()
+    canvas = resolve_canvas_spec(cfg, ep)
 
     if audio_dir is None:
         audio_dir = os.path.join(cfg["paths"]["audio"], ep_stem)
@@ -515,20 +580,26 @@ def produce_episode(
             or resolve_ost_path("main_theme", cfg)
             or os.path.join(cfg["paths"]["audio"], f"{default_bgm}.wav")
         )
-    if out_16x9 is None:
-        out_16x9 = os.path.join(cfg["paths"]["output"], f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_MASTER_16x9.mp4")
+    if out_master is None:
+        out_master = os.path.join(
+            cfg["paths"]["output"],
+            f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_MASTER_{canvas['width']}x{canvas['height']}.mp4",
+        )
     if shorts_dir is None:
         shorts_dir = os.path.join(cfg["paths"]["output"], "shorts")
 
+    do_shorts = (not skip_shorts) and (canvas["export_shorts"] or bool(ep.get("shorts_hooks")) or any(sh.get("shorts_hook_clip") for sh in raw_shots))
+
     os.makedirs(cfg["paths"]["output"], exist_ok=True)
-    os.makedirs(shorts_dir, exist_ok=True)
+    if do_shorts:
+        os.makedirs(shorts_dir, exist_ok=True)
     tag = work_tag or f"{cfg['project_slug']}_{ep_stem}"
     work_dir = os.path.join("/tmp", f"anime_studio_{tag}")
     frames_root = os.path.join(work_dir, "frames")
     os.makedirs(work_dir, exist_ok=True)
     os.makedirs(frames_root, exist_ok=True)
 
-    run_enshutsu_and_sakkan_coc_gates(raw_shots, cfg)
+    run_enshutsu_and_sakkan_coc_gates(raw_shots, cfg, char_specs=char_specs)
 
     wav_cache = {}
     sr = 44100
@@ -671,7 +742,7 @@ def produce_episode(
 
         loc_cap = sh.get("location_time_caption", "").strip()
         if loc_cap:
-            build_caption_overlay_png(loc_cap, os.path.join(frames_root, f"_cap_{sid}.png"))
+            build_caption_overlay_png(loc_cap, os.path.join(frames_root, f"_cap_{sid}.png"), width=canvas["width"], height=canvas["height"])
 
         em_tags = [cs.get("emotion_end", "") for cs in sh.get("character_states", [])]
         shots_meta.append({
@@ -679,6 +750,9 @@ def produce_episode(
             "start_s": t_start,
             "end_s": cur_t,
             "mood": sh.get("lighting_mood", "luxury_night"),
+            "ost_cue": sh.get("ost_cue", ""),
+            "ambience_profile": sh.get("ambience_profile", ""),
+            "audio_vacuum": bool(sh.get("audio_vacuum", False)),
             "loc": sh.get("location_preset", ""),
             "cstyle": sh.get("camera_style", ""),
             "sfx": sh.get("sfx"),
@@ -733,7 +807,7 @@ def produce_episode(
                 continue
             b_json = os.path.join(work_dir, f"batch_{b_idx}.json")
             with open(b_json, "w", encoding="utf-8") as f:
-                json.dump({"project_dir": proj_dir, "line_frame_spans": line_spans, "shots": b_shots}, f)
+                json.dump({"project_dir": proj_dir, "canvas": canvas, "line_frame_spans": line_spans, "shots": b_shots}, f)
             batch_jobs.append((b_json, master_wav, frames_root, proj_dir, os.path.join(work_dir, f"blender_{b_idx}.log")))
 
         print(f"[UniversalPipeline] Launching {len(batch_jobs)} parallel Blender workers...")
@@ -741,7 +815,7 @@ def produce_episode(
             for done_name in ex.map(_worker_render, batch_jobs):
                 print(f"  ✓ Batch completed: {done_name}")
 
-    concat_list = os.path.join(work_dir, "concat_16x9.txt")
+    concat_list = os.path.join(work_dir, "concat_master.txt")
     with open(concat_list, "w") as cf:
         for sh in shots:
             s_dir = os.path.join(frames_root, sh["shot_id"])
@@ -760,81 +834,90 @@ def produce_episode(
     subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c", "copy", raw_vid], check=True, stderr=subprocess.DEVNULL)
 
     srt_esc = srt_path.replace("\\", "/").replace(":", "\\:")
-    style_16x9 = "FontName=Arial Bold,FontSize=21,PrimaryColour=&H00FFFFFF,OutlineColour=&H00120E0A,BorderStyle=1,Outline=2.5,Shadow=1.0,Alignment=2,MarginV=24"
+    sub_margin_v = 18 if canvas["height"] < 900 else 24
+    sub_font_sz = 19 if canvas["height"] < 900 else 21
+    style_master = f"FontName=Arial Bold,FontSize={sub_font_sz},PrimaryColour=&H00FFFFFF,OutlineColour=&H00120E0A,BorderStyle=1,Outline=2.5,Shadow=1.0,Alignment=2,MarginV={sub_margin_v}"
+    vf_chain = f"subtitles='{srt_esc}':force_style='{style_master}',eq=saturation=1.06:contrast=1.02"
+    if canvas["letterbox_239"] and canvas["height"] == 1080:
+        vf_chain = f"drawbox=x=0:y=0:w=iw:h=138:color=black@1.0:t=fill,drawbox=x=0:y=942:w=iw:h=138:color=black@1.0:t=fill,{vf_chain}"
     subprocess.run([
         FFMPEG, "-y", "-i", raw_vid, "-i", master_wav,
-        "-vf", f"subtitles='{srt_esc}':force_style='{style_16x9}',eq=saturation=1.06:contrast=1.02",
+        "-vf", vf_chain,
         "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.3f}", out_16x9,
+        "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.3f}", out_master,
     ], check=True, stderr=subprocess.DEVNULL)
-    print(f"[UniversalPipeline] ✓ 16:9 Master READY -> {out_16x9}")
+    print(f"[UniversalPipeline] ✓ Master ({canvas['aspect_ratio']} / {canvas['width']}x{canvas['height']}) READY -> {out_master}")
 
-    concat_9x16 = os.path.join(work_dir, "concat_9x16.txt")
-    with open(concat_9x16, "w") as cf:
-        for sh in shots:
-            seg_16 = os.path.join(work_dir, f"seg_{sh['shot_id']}.mp4")
-            seg_916 = os.path.join(work_dir, f"seg916_{sh['shot_id']}.mp4")
-            cx = sh["crop_x_9x16"]
+    if do_shorts:
+        concat_9x16 = os.path.join(work_dir, "concat_9x16.txt")
+        crop_w = max(2, int(round(canvas["height"] * 9 / 16)) // 2 * 2)
+        with open(concat_9x16, "w") as cf:
+            for sh in shots:
+                seg_m = os.path.join(work_dir, f"seg_{sh['shot_id']}.mp4")
+                seg_916 = os.path.join(work_dir, f"seg916_{sh['shot_id']}.mp4")
+                cx = min(max(0, sh["crop_x_9x16"]), max(0, canvas["width"] - crop_w))
+                subprocess.run([
+                    FFMPEG, "-y", "-i", seg_m,
+                    "-vf", f"crop={crop_w}:{canvas['height']}:{cx}:0,scale=1080:1920:flags=lanczos",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", seg_916,
+                ], check=True, stderr=subprocess.DEVNULL)
+                cf.write(f"file '{seg_916}'\n")
+
+        raw_9x16 = os.path.join(work_dir, "master_9x16_silent.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", concat_9x16, "-c", "copy", raw_9x16], check=True, stderr=subprocess.DEVNULL)
+
+        shorts_raw = ep.get("shorts_hooks") or []
+        shorts_defs = []
+        if shorts_raw and isinstance(shorts_raw[0], dict):
+            for i_h, h in enumerate(shorts_raw, start=1):
+                t0 = float(h.get("start_s", 0.0))
+                t1 = min(float(h.get("end_s", t0 + 29.0)), t0 + 29.5)
+                shorts_defs.append((h.get("name", f"Short_{i_h}"), t0, t1))
+        else:
+            shorts_defs = auto_detect_shorts_hooks(shots, total_dur)
+
+        style_9x16 = "FontName=Arial Bold,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00120E0A,BorderStyle=1,Outline=2.5,Shadow=1.0,Alignment=2,MarginV=58"
+        for s_name, t0, t1 in shorts_defs:
+            dur = round(min(t1, total_dur) - t0, 3)
+            if dur <= 1.0:
+                continue
+            out_short = os.path.join(shorts_dir, f"{ep_stem}_{s_name}_9x16.mp4")
             subprocess.run([
-                FFMPEG, "-y", "-i", seg_16,
-                "-vf", f"crop=608:1080:{cx}:0,scale=1080:1920:flags=lanczos",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", seg_916,
+                FFMPEG, "-y", "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", raw_9x16,
+                "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", master_wav,
+                "-vf", f"subtitles='{srt_esc}':force_style='{style_9x16}'",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-t", f"{dur:.3f}", out_short,
             ], check=True, stderr=subprocess.DEVNULL)
-            cf.write(f"file '{seg_916}'\n")
-
-    raw_9x16 = os.path.join(work_dir, "master_9x16_silent.mp4")
-    subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", concat_9x16, "-c", "copy", raw_9x16], check=True, stderr=subprocess.DEVNULL)
-
-    shorts_raw = ep.get("shorts_hooks") or []
-    shorts_defs = []
-    if shorts_raw and isinstance(shorts_raw[0], dict):
-        for i_h, h in enumerate(shorts_raw, start=1):
-            t0 = float(h.get("start_s", 0.0))
-            t1 = min(float(h.get("end_s", t0 + 29.0)), t0 + 29.5)
-            shorts_defs.append((h.get("name", f"Short_{i_h}"), t0, t1))
-    else:
-        shorts_defs = auto_detect_shorts_hooks(shots, total_dur)
-
-    style_9x16 = "FontName=Arial Bold,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00120E0A,BorderStyle=1,Outline=2.5,Shadow=1.0,Alignment=2,MarginV=58"
-    for s_name, t0, t1 in shorts_defs:
-        dur = round(min(t1, total_dur) - t0, 3)
-        if dur <= 1.0:
-            continue
-        out_short = os.path.join(shorts_dir, f"{ep_stem}_{s_name}_9x16.mp4")
-        subprocess.run([
-            FFMPEG, "-y", "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", raw_9x16,
-            "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", master_wav,
-            "-vf", f"subtitles='{srt_esc}':force_style='{style_9x16}'",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-t", f"{dur:.3f}", out_short,
-        ], check=True, stderr=subprocess.DEVNULL)
-        print(f"  ✓ 9:16 Short ({dur:.2f}s) -> {out_short}")
+            print(f"  ✓ 9:16 Short ({dur:.2f}s) -> {out_short}")
 
     manifest_out = os.path.join(cfg["paths"]["output"], f"{ep_stem}_manifest.json")
     with open(manifest_out, "w", encoding="utf-8") as mf:
-        json.dump({"episode": ep.get("episode"), "duration_sec": total_dur, "shots": shots, "line_frame_spans": line_spans}, mf, ensure_ascii=False, indent=2)
+        json.dump({"episode": ep.get("episode"), "canvas": canvas, "duration_sec": total_dur, "shots": shots, "line_frame_spans": line_spans}, mf, ensure_ascii=False, indent=2)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Universal 2D Layered Rig Anime Pipeline (16:9 + 9:16 Shorts)")
+    ap = argparse.ArgumentParser(description="Universal 2D Layered Rig Anime Pipeline (Document-Driven Aspect Ratio)")
     ap.add_argument("episode_json", help="Path to episode JSON (e.g. projects/<slug>/scenes/EP01.json)")
     ap.add_argument("--project", help="Project root directory (auto-detected if omitted)")
     ap.add_argument("--audio-dir", help="Line WAV directory (default: audio/<ep_stem>)")
     ap.add_argument("--bgm", help="Fallback BGM WAV if no modular OST stems exist")
-    ap.add_argument("--out-16x9", help="Output 16:9 Master MP4 path")
+    ap.add_argument("--out-master", "--out-16x9", dest="out_master", help="Output Master MP4 path")
     ap.add_argument("--shorts-dir", help="Output directory for <=30s 9:16 Shorts")
     ap.add_argument("--workers", type=int, default=6, help="Parallel Blender worker count")
     ap.add_argument("--skip-render", action="store_true", help="Reuse existing rendered frames and re-mux audio/video")
+    ap.add_argument("--skip-shorts", action="store_true", help="Skip 9:16 Shorts export")
     args = ap.parse_args()
     produce_episode(
         args.episode_json,
         audio_dir=args.audio_dir,
         bgm_wav=args.bgm,
-        out_16x9=args.out_16x9,
+        out_master=args.out_master,
         shorts_dir=args.shorts_dir,
         project_dir=args.project,
         workers=args.workers,
         skip_render=args.skip_render,
+        skip_shorts=args.skip_shorts,
     )
 
 
