@@ -176,11 +176,12 @@ def run_enshutsu_and_sakkan_coc_gates(raw_shots: list, cfg: dict, char_specs: di
 
 def build_caption_overlay_png(caption_text: str, out_png: str, width: int = 1920, height: int = 1080):
     W, H = int(width), int(height)
+    sc = max(1.0, W / 1920.0)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     try:
-        f_top = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 19)
-        f_bot = ImageFont.truetype("/System/Library/Fonts/Supplemental/Georgia Bold.ttf", 25)
+        f_top = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", int(round(19 * sc)))
+        f_bot = ImageFont.truetype("/System/Library/Fonts/Supplemental/Georgia Bold.ttf", int(round(25 * sc)))
     except Exception:
         f_top = f_bot = ImageFont.load_default()
 
@@ -192,14 +193,14 @@ def build_caption_overlay_png(caption_text: str, out_png: str, width: int = 1920
     w1 = d.textbbox((0, 0), time_part, font=f_top)[2]
     w2 = d.textbbox((0, 0), loc_part, font=f_bot)[2]
     tw = max(w1, w2)
-    pad_x = 34
+    pad_x = int(round(34 * sc))
     bx0, bx1 = (W - tw) // 2 - pad_x, (W + tw) // 2 + pad_x
     by0 = int(H * 0.78)
-    by1 = by0 + 100
-    d.rounded_rectangle([bx0, by0, bx1, by1], radius=10, fill=(10, 14, 24, 218), outline=(212, 182, 118, 240), width=2)
-    d.text((W // 2, by0 + 28), time_part, fill=(175, 222, 255, 255), font=f_top, anchor="mm")
-    d.line([(bx0 + 28, by0 + 48), (bx1 - 28, by0 + 48)], fill=(212, 182, 118, 145), width=1)
-    d.text((W // 2, by0 + 73), loc_part, fill=(250, 246, 236, 255), font=f_bot, anchor="mm")
+    by1 = by0 + int(round(100 * sc))
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=int(round(10 * sc)), fill=(10, 14, 24, 218), outline=(212, 182, 118, 240), width=max(2, int(round(2 * sc))))
+    d.text((W // 2, by0 + int(round(28 * sc))), time_part, fill=(175, 222, 255, 255), font=f_top, anchor="mm")
+    d.line([(bx0 + int(round(28 * sc)), by0 + int(round(48 * sc))), (bx1 - int(round(28 * sc)), by0 + int(round(48 * sc)))], fill=(212, 182, 118, 145), width=max(1, int(round(sc))))
+    d.text((W // 2, by0 + int(round(73 * sc))), loc_part, fill=(250, 246, 236, 255), font=f_bot, anchor="mm")
     im.save(out_png)
 
 
@@ -864,9 +865,9 @@ def produce_episode(
     subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c", "copy", raw_vid], check=True, stderr=subprocess.DEVNULL)
 
     srt_esc = srt_path.replace("\\", "/").replace(":", "\\:")
-    sub_margin_v = 18 if canvas["height"] < 900 else 24
-    sub_font_sz = 19 if canvas["height"] < 900 else 21
-    style_master = f"FontName=Arial Bold,FontSize={sub_font_sz},PrimaryColour=&H00FFFFFF,OutlineColour=&H00120E0A,BorderStyle=1,Outline=2.5,Shadow=1.0,Alignment=2,MarginV={sub_margin_v}"
+    sub_margin_v = 22 if canvas["height"] < 900 else 28
+    sub_font_sz = 18 if canvas["height"] < 900 else 20
+    style_master = f"FontName=Helvetica Neue,FontSize={sub_font_sz},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H000A0A0C,BorderStyle=1,Outline=1.4,Shadow=0.8,Alignment=2,MarginV={sub_margin_v}"
     vf_chain = f"subtitles='{srt_esc}':force_style='{style_master}',eq=saturation=1.06:contrast=1.02"
     if canvas["letterbox_239"] and canvas["height"] == 1080:
         vf_chain = f"drawbox=x=0:y=0:w=iw:h=138:color=black@1.0:t=fill,drawbox=x=0:y=942:w=iw:h=138:color=black@1.0:t=fill,{vf_chain}"

@@ -545,6 +545,16 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         base_c = cid_val.split("@")[0].lower()
         return enriched_sheets.get(cid_val, {}).get("appearance") or char_bible_specs.get(base_c, {})
 
+    _raw_cfg_path = os.path.join(proj_dir, "project_config.json")
+    _raw_cfg = json.load(open(_raw_cfg_path, encoding="utf-8")) if os.path.isfile(_raw_cfg_path) else {}
+    ep_variants = {k.lower(): v for k, v in (_raw_cfg.get("episode_variants", {}).get(parsed["episode"]) or {}).items()}
+
+    def _speaker_cid(name: str) -> str:
+        """Maps a speaker to its episode-specific variant id (e.g. elena -> elena@22) when configured."""
+        base = name.lower().replace(" ", "_")
+        v = ep_variants.get(base)
+        return f"{base}@{v}" if v else base
+
     shots = []
     compile_warnings = []
     line_idx = 1
@@ -585,7 +595,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
 
         sc_speakers = []
         for d in sc["dialogues"]:
-            cid = d["speaker"].lower().replace(" ", "_")
+            cid = _speaker_cid(d["speaker"])
             if cid not in sc_speakers:
                 sc_speakers.append(cid)
         mid_cast = [c for c in sc_speakers if not char_ids or c in char_ids][:2]
@@ -595,7 +605,7 @@ def compile_to_episode_json(parsed: dict, proj_dir: str, out_json: str) -> str:
         for d_i, dlg in enumerate(sc["dialogues"]):
             lid = f"L{line_idx:02d}"
             line_idx += 1
-            spk_l = dlg["speaker"].lower().replace(" ", "_")
+            spk_l = _speaker_cid(dlg["speaker"])
             voice = voices.get(spk_l) or voices.get(dlg["speaker"].lower(), "")
             est_sec = max(1.8, round(len(dlg["text"].split()) / 2.4, 2))
             is_vo = dlg["is_vo"]

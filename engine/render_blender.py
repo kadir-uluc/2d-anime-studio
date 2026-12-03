@@ -606,23 +606,34 @@ def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.
 
 
 def compute_camera_rig(shot: dict, lens_mm: float = 50.0) -> tuple:
+    if isinstance(shot.get("cam0"), (list, tuple)) and isinstance(shot.get("cam1"), (list, tuple)):
+        return list(shot["cam0"]), list(shot["cam1"])
+    if isinstance(shot.get("cam0"), (list, tuple)):
+        c0 = list(shot["cam0"])
+        return c0, list(c0)
+
     cs = shot.get("camera_style", "medium_shot")
     chars = shot.get("characters_in_frame", {})
     mid = chars.get("midground", [])
     fg_tag = chars.get("foreground", "none")
 
     lens_scale = lens_mm / 50.0
-    base_y = -4.25 * lens_scale
-    cu_y = -3.80 * lens_scale
+    ch_ratio = float(CANVAS_SPEC.get("height", 1080)) / max(1.0, float(CANVAS_SPEC.get("width", 1920)))
+    wide_y_mult = 1.14 if ch_ratio < 0.5 else 1.0
+    z_off = float(shot.get("camera_z_offset", 0.0))
+    y_off = float(shot.get("camera_y_offset", 0.0))
+
+    base_y = -4.25 * lens_scale * wide_y_mult + y_off
+    cu_y = -3.80 * lens_scale * wide_y_mult + y_off
 
     if cs == "establishing_wide":
-        return [0.0, -4.65 * lens_scale, 1.32], [0.0, -4.35 * lens_scale, 1.28]
+        return [0.0, -4.65 * lens_scale + y_off, 1.32 + z_off], [0.0, -4.35 * lens_scale + y_off, 1.28 + z_off]
 
     if cs == "two_shot" and len(mid) == 2:
-        return [0.0, base_y, 1.36], [0.0, base_y + 0.14 * lens_scale, 1.36]
+        return [0.0, base_y, 1.36 + z_off], [0.0, base_y + 0.14 * lens_scale, 1.36 + z_off]
 
     if cs in ("medium_shot", "establishing_medium"):
-        return [0.0, base_y + 0.08 * lens_scale, 1.36], [0.0, base_y + 0.22 * lens_scale, 1.37]
+        return [0.0, base_y + 0.08 * lens_scale, 1.36 + z_off], [0.0, base_y + 0.22 * lens_scale, 1.37 + z_off]
 
     if cs == "over_the_shoulder" and len(mid) == 1:
         c0 = mid[0]
@@ -631,7 +642,7 @@ def compute_camera_rig(shot: dict, lens_mm: float = 50.0) -> tuple:
             x_cam = -0.34
         else:
             x_cam = 0.34
-        return [x_cam, cu_y - 0.06 * lens_scale, 1.42], [x_cam, cu_y + 0.06 * lens_scale, 1.43]
+        return [x_cam, cu_y - 0.06 * lens_scale, 1.42 + z_off], [x_cam, cu_y + 0.06 * lens_scale, 1.43 + z_off]
 
     if len(mid) == 1:
         c0 = mid[0]
@@ -640,12 +651,12 @@ def compute_camera_rig(shot: dict, lens_mm: float = 50.0) -> tuple:
         face_x_off = (sp["neck_uv"][0] - 0.5) * sp["w"] * 0.7
         if cs in ("close_up", "intense_push", "reaction_cut", "extreme_close_up"):
             cx = (0.35 if s0 > 0 else -0.35) + face_x_off
-            y0 = (-2.68 if cs == "extreme_close_up" else (-3.10 if cs == "intense_push" else -3.38)) * lens_scale
-            y1 = (-2.42 if cs == "extreme_close_up" else (-2.68 if cs == "intense_push" else -3.14)) * lens_scale
-            return [cx, y0, 1.54], [cx, y1, 1.56]
-        return [0.28 if s0 > 0 else -0.28, base_y, 1.40], [0.28 if s0 > 0 else -0.28, base_y + 0.16 * lens_scale, 1.41]
+            y0 = (-2.68 if cs == "extreme_close_up" else (-3.10 if cs == "intense_push" else -3.38)) * lens_scale * wide_y_mult + y_off
+            y1 = (-2.42 if cs == "extreme_close_up" else (-2.68 if cs == "intense_push" else -3.14)) * lens_scale * wide_y_mult + y_off
+            return [cx, y0, 1.54 + z_off], [cx, y1, 1.56 + z_off]
+        return [0.28 if s0 > 0 else -0.28, base_y, 1.40 + z_off], [0.28 if s0 > 0 else -0.28, base_y + 0.16 * lens_scale, 1.41 + z_off]
 
-    return [0.0, -4.35 * lens_scale, 1.35], [0.0, -4.15 * lens_scale, 1.35]
+    return [0.0, -4.35 * lens_scale + y_off, 1.35 + z_off], [0.0, -4.15 * lens_scale + y_off, 1.35 + z_off]
 
 
 def add_foreground_bokeh_and_dust(cm_x: float, cm_y: float, cm_z: float, lens_scale: float, iro_cfg: dict, tf: int, seed: int = 1):
@@ -703,7 +714,7 @@ def add_foreground_bokeh_and_dust(cm_x: float, cm_y: float, cm_z: float, lens_sc
             orb.keyframe_insert("location", frame=f)
 
 
-def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
+def _render_configured_insert(loc_preset: str, tf: int, shot: dict = None) -> tuple | None:
     """Renders any configured or auto-discovered insert shot cleanly."""
     icfg = PROJ_CFG.get("inserts", {}).get(loc_preset)
     if icfg and icfg.get("layers"):
@@ -790,9 +801,9 @@ def _render_configured_insert(loc_preset: str, tf: int) -> tuple | None:
         pw, ph = (icfg.get("plane_size", default_ps) if icfg else default_ps)
         ploc = tuple(icfg.get("plane_loc", [0.0, 1.5, 0.25]) if icfg else [0.0, 1.5, 0.25])
         make_plane("BG_Insert", img_path, float(pw), float(ph), loc=ploc)
-        cam0 = list(icfg.get("cam0", [0.0, -3.55, 0.26]) if icfg else [0.0, -3.55, 0.26])
-        cam1 = list(icfg.get("cam1", [0.0, -3.22, 0.24]) if icfg else [0.0, -3.22, 0.24])
-        lens_mm = float(icfg.get("lens_mm", 50.0) if icfg else 50.0)
+        cam0 = list(shot["cam0"]) if (shot and isinstance(shot.get("cam0"), (list, tuple))) else list(icfg.get("cam0", [0.0, -3.55, 0.26]) if icfg else [0.0, -3.55, 0.26])
+        cam1 = list(shot["cam1"]) if (shot and isinstance(shot.get("cam1"), (list, tuple))) else (list(cam0) if (shot and isinstance(shot.get("cam0"), (list, tuple))) else list(icfg.get("cam1", [0.0, -3.22, 0.24]) if icfg else [0.0, -3.22, 0.24]))
+        lens_mm = float(shot["lens_mm"]) if (shot and "lens_mm" in shot) else float(icfg.get("lens_mm", 50.0) if icfg else 50.0)
         imp_f = icfg.get("impact_frame") if icfg else None
         return cam0, cam1, lens_mm, imp_f
 
@@ -828,15 +839,15 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             lens_mm = 110.0
 
     action_impact_f = None
-    insert_res = _render_configured_insert(loc_preset, tf) if (not is_title and not loc_preset.startswith("ENV_")) else None
+    insert_res = _render_configured_insert(loc_preset, tf, shot=shot) if (not is_title and not loc_preset.startswith("ENV_")) else None
 
     ch_ratio = float(CANVAS_SPEC.get("height", 1080)) / max(1.0, float(CANVAS_SPEC.get("width", 1920)))
 
     if is_title and title_path:
         make_plane("BG_Title", title_path, 4.95, round(4.95 * ch_ratio, 4), loc=(0.0, 1.5, 0.25))
-        cam0 = [0.0, -3.45, 0.25]
-        cam1 = [0.0, -3.10, 0.25]
-        lens_mm = 50.0
+        cam0 = list(shot["cam0"]) if isinstance(shot.get("cam0"), (list, tuple)) else [0.0, -3.45, 0.25]
+        cam1 = list(shot["cam1"]) if isinstance(shot.get("cam1"), (list, tuple)) else [0.0, -3.10, 0.25]
+        lens_mm = float(shot.get("lens_mm", 50.0))
     elif insert_res is not None:
         cam0, cam1, lens_mm, action_impact_f = insert_res
     else:
@@ -951,7 +962,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                 p = _smoothstep(0.0, 1.0, raw_p)
                 t_sec = (f - 1) / 24.0
                 dx = 0.0
-                dz = 0.008 * math.sin(t_sec * 1.9 + phase)
+                dz = 0.0
                 if lean_dir == "in":
                     dx = (-0.09 if x_pos > 0 else 0.09) * p
                 elif lean_dir == "back":
@@ -960,12 +971,13 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                     dx = (-0.06 if x_pos > 0 else 0.06) * math.sin(p * math.pi)
                 if "shudder" in loops and p >= 0.4:
                     dx += 0.007 * math.sin(f * 3.8)
+                torso_rot_y = 0.6 * math.sin(t_sec * 1.1 + phase) if "sway" in loops else 0.0
                 torso.location = (x_pos + dx, y_pos, -0.05 + dz)
-                torso.rotation_euler = (0.0, math.radians(1.0 * math.sin(t_sec * 1.3 + phase)), 0.0)
+                torso.rotation_euler = (0.0, math.radians(torso_rot_y), 0.0)
                 torso.keyframe_insert("location", frame=f)
                 torso.keyframe_insert("rotation_euler", frame=f)
 
-                rot_y = 2.0 * math.sin(t_sec * 1.4 + phase)
+                rot_y = 1.2 * math.sin(t_sec * 1.2 + phase) if "head_sway" in loops else 0.0
                 if "nod" in loops:
                     rot_y += 2.6 * math.sin(p * math.pi * 2.0)
                 if micro_gest == "subtle_nod":
@@ -1063,29 +1075,11 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                 make_plane("FG_OTS", fg_path, 4.20, 2.75, loc=(cm_x, fg_y, cm_z - 0.24 + tilt_off))
 
     lens_scale = lens_mm / 50.0
-    cam_motion = shot.get("camera_motion", "auto")
+    cam_motion = shot.get("camera_motion", "static")
     cam_angle = shot.get("camera_angle", "eye_level")
-    staging_low = shot.get("staging_and_interaction", "").lower()
-    if cam_motion == "auto" and staging_low:
-        if "crane" in staging_low:
-            cam_motion = "crane_down" if any(k in staging_low for k in ("descend", "down", "into")) else "crane_up"
-        elif "tilt up" in staging_low or "tilting up" in staging_low:
-            cam_motion = "tilt_up"
-        elif "tilt down" in staging_low or "tilting down" in staging_low:
-            cam_motion = "tilt_down"
-        elif "track back" in staging_low or "pull back" in staging_low:
-            cam_motion = "track_back"
-        elif "macro" in staging_low or "push" in staging_low:
-            cam_motion = "push_in"
-    if cam_angle == "eye_level" and staging_low:
-        if "low angle" in staging_low or "low-angle" in staging_low:
-            cam_angle = "low_angle"
-        elif "high angle" in staging_low or "high-angle" in staging_low:
-            cam_angle = "high_angle"
-        elif "dutch" in staging_low:
-            cam_angle = "dutch_angle"
+    has_explicit_cam1 = isinstance(shot.get("cam1"), (list, tuple))
 
-    if not is_title:
+    if not is_title and not has_explicit_cam1:
         if cam_motion == "track_back":
             cam1 = [cam0[0], cam0[1] - 0.85 * lens_scale, cam0[2]]
         elif cam_motion in ("track_in", "push_in"):

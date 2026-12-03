@@ -74,7 +74,11 @@ def resolve_canvas_spec(cfg: dict, ep: dict = None) -> dict:
     ar_raw = str(ep.get("aspect_ratio") or cfg.get("aspect_ratio") or "16:9").strip()
     ar_key = ar_raw.lower().replace(" ", "")
 
-    res_override = ep.get("resolution") or cfg.get("resolution")
+    res_override = ep.get("resolution")
+    if not res_override and ep.get("width") and ep.get("height"):
+        res_override = [ep["width"], ep["height"]]
+    if not res_override:
+        res_override = cfg.get("resolution")
     if isinstance(res_override, (list, tuple)) and len(res_override) == 2:
         w, h = int(res_override[0]), int(res_override[1])
         letterbox = bool(ep.get("letterbox", cfg.get("letterbox", "letterbox" in ar_key)))
