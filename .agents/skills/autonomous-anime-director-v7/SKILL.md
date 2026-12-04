@@ -65,8 +65,8 @@ Ana karakter şablonunu her görsel üretiminde koru; zaman atlamalarında (erte
 ### 7. Fiziksel Durum Sürekliliği (`Grounded State Persistence`)
 Kırılan kadeh, imzalanan sözleşme veya masaya bırakılan kutu gibi değişimler havada uçan yamalarla değil, karakter el/prop katmanları ve aynı masa dokusuna sahip ardışık `cutaway_insert` geri dönüşleriyle sahne boyunca tutarlı biçimde korunur.
 
-### 8. Sabit Z Ekseni Fiziği (`Genga + Hold` — Sıfır Dikey Zıplama) ve Disk Koruması
-Karakterlerde dikey zıplama (`scale.z` salınımı, yürümede `dz` zıplaması, konuşma genliğiyle kafa sallama) kesinlikle yasaktır (`torso.scale.z = 1.0`, sabit kamera `Z`). Her plan MP4'e çevrilir çevrilmez geçici PNG klasörü silinir.
+### 8. Sabit Z Ekseni Fiziği (`Genga + Hold` — Sıfır Dikey Zıplama) ve Kalıcı Kare Önbelleği
+Karakterlerde dikey zıplama (`scale.z` salınımı, yürümede `dz` zıplaması, konuşma genliğiyle kafa sallama) kesinlikle yasaktır (`torso.scale.z = 1.0`, sabit kamera `Z`). MacBook Air M1 (8 GB RAM) + Blender 5.3 politikası gereği render kareleri `/tmp` yerine proje içindeki kalıcı **`cache/frames/`** klasöründe tutulur ve bölüm onaylanana kadar silinmez; taslakta `960x402` (`<=2` işçi), finalde `1920x804` (`1` işçi, gerekirse `--upscale-4k`), uzun bölümlerde Act/sahne bazlı parçalı üretim ve `2D Armature` / `Grease Pencil` efektlerinde yalnızca hafif keyframe/vektör katmanları (`cloth`/`fluid`/`rigid body` yok) kullanılır.
 
 ### 9. Belgeden Gelen Görüntü Oranı (`aspect_ratio`) ve İsteğe Bağlı Shorts (`<= 30 sn`)
 Ana bölümün görüntü oranı (`16:9`, `2.39:1` anamorphic, `2.39:1_letterbox` vb.) sabitlenmez; doğrudan projenin **Pitch/Character Bible** belgelerinde ne yazıyorsa `project_config.json` ve bölüm JSON'una o yazılır. `export_shorts: true` (veya `shorts_hook_clip` / `shorts_hooks`) tanımlıysa işaretlenen `18–30 sn` kesitler altyazısız ham videodan `1080x1920` olarak çıkarılır.

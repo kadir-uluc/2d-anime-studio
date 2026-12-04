@@ -8,6 +8,7 @@ CLI Usage:
 """
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import math
 import os
@@ -552,6 +553,17 @@ def _worker_render(args):
     return os.path.basename(batch_json)
 
 
+def _shot_cache_hash(sh: dict, canvas: dict, taa_samples: int, line_spans: list) -> str:
+    """Deterministic hash for incremental frame caching per shot."""
+    lid = base_lid(sh.get("audio_ref", ""))
+    relevant_spans = [sp for sp in line_spans if isinstance(sp, dict) and sp.get("line_id") == lid]
+    payload = json.dumps(
+        {"shot": sh, "w": canvas["width"], "h": canvas["height"], "taa": taa_samples, "spans": relevant_spans},
+        sort_keys=True, ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
 def produce_episode(
     ep_json_path: str,
     audio_dir: str = None,
@@ -560,9 +572,13 @@ def produce_episode(
     shorts_dir: str = None,
     project_dir: str = None,
     work_tag: str = None,
-    workers: int = 6,
+    workers: int = 1,
     skip_render: bool = False,
     skip_shorts: bool = False,
+    mode: str = "final",
+    only_shots: list = None,
+    force_render: bool = False,
+    upscale_4k: bool = False,
 ):
     proj_dir = resolve_project_dir(episode_json=ep_json_path, project_dir=project_dir)
     cfg = load_project_config(proj_dir)
@@ -576,6 +592,18 @@ def produce_episode(
     ep_stem = os.path.splitext(os.path.basename(ep_json_path))[0].lower()
     canvas = resolve_canvas_spec(cfg, ep)
 
+    # MacBook Air M1 (8 GB RAM) + Blender 5.3 Hardware Policy
+    mode = (mode or "final").lower()
+    if mode == "draft":
+        canvas["width"] = max(2, (canvas["width"] // 2) // 2 * 2)
+        canvas["height"] = max(2, (canvas["height"] // 2) // 2 * 2)
+        workers = min(max(1, workers), 2)
+        taa_samples = 4
+    else:
+        # Final / high-res: strict 1 worker to prevent 8 GB unified memory OOM
+        workers = 1
+        taa_samples = 8
+
     if audio_dir is None:
         audio_dir = os.path.join(cfg["paths"]["audio"], ep_stem)
     if bgm_wav is None:
@@ -586,9 +614,10 @@ def produce_episode(
             or os.path.join(cfg["paths"]["audio"], f"{default_bgm}.wav")
         )
     if out_master is None:
+        suffix = "DRAFT" if mode == "draft" else "MASTER"
         out_master = os.path.join(
             cfg["paths"]["output"],
-            f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_MASTER_{canvas['width']}x{canvas['height']}.mp4",
+            f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_{suffix}_{canvas['width']}x{canvas['height']}.mp4",
         )
     if shorts_dir is None:
         shorts_dir = os.path.join(cfg["paths"]["output"], "shorts")
@@ -598,9 +627,10 @@ def produce_episode(
     os.makedirs(cfg["paths"]["output"], exist_ok=True)
     if do_shorts:
         os.makedirs(shorts_dir, exist_ok=True)
-    tag = work_tag or f"{cfg['project_slug']}_{ep_stem}"
-    work_dir = os.path.join("/tmp", f"anime_studio_{tag}")
-    frames_root = os.path.join(work_dir, "frames")
+    # Persistent project cache (survives macOS reboots, never wiped until final approval)
+    cache_root = os.path.join(proj_dir, "cache")
+    work_dir = os.path.join(cache_root, "work", ep_stem)
+    frames_root = os.path.join(cache_root, "frames", ep_stem)
     os.makedirs(work_dir, exist_ok=True)
     os.makedirs(frames_root, exist_ok=True)
 
@@ -828,23 +858,47 @@ def produce_episode(
             sf.write(f"{idx_s}\n{fmt_srt_time(s0)} --> {fmt_srt_time(s1)}\n{txt}\n\n")
 
     if not skip_render:
-        batches = [[] for _ in range(max(1, workers))]
-        for i, sh in enumerate(shots):
-            batches[i % len(batches)].append(sh)
-
-        batch_jobs = []
-        for b_idx, b_shots in enumerate(batches):
-            if not b_shots:
+        shots_to_render = []
+        only_set = set(only_shots) if only_shots else None
+        for sh in shots:
+            sid = sh["shot_id"]
+            s_dir = os.path.join(frames_root, sid)
+            hash_file = os.path.join(s_dir, ".shot_hash")
+            cur_hash = _shot_cache_hash(sh, canvas, taa_samples, line_spans)
+            expected_pngs = len(range(1, sh["frames"] + 1, 2))
+            existing_pngs = len([fn for fn in os.listdir(s_dir) if fn.startswith("frame_") and fn.endswith(".png")]) if os.path.isdir(s_dir) else 0
+            cached_ok = (not force_render) and os.path.isfile(hash_file) and open(hash_file).read().strip() == cur_hash and existing_pngs >= expected_pngs
+            if only_set is not None and sid not in only_set:
                 continue
-            b_json = os.path.join(work_dir, f"batch_{b_idx}.json")
-            with open(b_json, "w", encoding="utf-8") as f:
-                json.dump({"project_dir": proj_dir, "canvas": canvas, "line_frame_spans": line_spans, "shots": b_shots}, f)
-            batch_jobs.append((b_json, master_wav, frames_root, proj_dir, os.path.join(work_dir, f"blender_{b_idx}.log")))
+            if cached_ok and (only_set is None):
+                continue
+            shots_to_render.append((sh, s_dir, hash_file, cur_hash))
 
-        print(f"[UniversalPipeline] Launching {len(batch_jobs)} parallel Blender workers...")
-        with concurrent.futures.ProcessPoolExecutor(max_workers=len(batch_jobs)) as ex:
-            for done_name in ex.map(_worker_render, batch_jobs):
-                print(f"  ✓ Batch completed: {done_name}")
+        if not shots_to_render:
+            print(f"[UniversalPipeline] ✓ All {len(shots)} shots matched persistent cache -> skipping Blender.")
+        else:
+            print(f"[UniversalPipeline] Incremental render: {len(shots_to_render)}/{len(shots)} shots (mode={mode}, workers={workers}, taa={taa_samples})")
+            batches = [[] for _ in range(max(1, workers))]
+            for i, (sh, _, _, _) in enumerate(shots_to_render):
+                batches[i % len(batches)].append(sh)
+
+            batch_jobs = []
+            for b_idx, b_shots in enumerate(batches):
+                if not b_shots:
+                    continue
+                b_json = os.path.join(work_dir, f"batch_{b_idx}.json")
+                with open(b_json, "w", encoding="utf-8") as f:
+                    json.dump({"project_dir": proj_dir, "canvas": canvas, "taa_samples": taa_samples, "line_frame_spans": line_spans, "shots": b_shots}, f)
+                batch_jobs.append((b_json, master_wav, frames_root, proj_dir, os.path.join(work_dir, f"blender_{b_idx}.log")))
+
+            with concurrent.futures.ProcessPoolExecutor(max_workers=len(batch_jobs)) as ex:
+                for done_name in ex.map(_worker_render, batch_jobs):
+                    print(f"  ✓ Batch completed: {done_name}")
+
+            for _, _, hash_file, cur_hash in shots_to_render:
+                os.makedirs(os.path.dirname(hash_file), exist_ok=True)
+                with open(hash_file, "w") as hf:
+                    hf.write(cur_hash)
 
     concat_list = os.path.join(work_dir, "concat_master.txt")
     with open(concat_list, "w") as cf:
@@ -865,8 +919,8 @@ def produce_episode(
     subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c", "copy", raw_vid], check=True, stderr=subprocess.DEVNULL)
 
     srt_esc = srt_path.replace("\\", "/").replace(":", "\\:")
-    sub_margin_v = 22 if canvas["height"] < 900 else 28
-    sub_font_sz = 18 if canvas["height"] < 900 else 20
+    sub_margin_v = 14 if canvas["height"] < 900 else 18
+    sub_font_sz = 14 if canvas["height"] < 900 else 16
     style_master = f"FontName=Helvetica Neue,FontSize={sub_font_sz},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H000A0A0C,BorderStyle=1,Outline=1.4,Shadow=0.8,Alignment=2,MarginV={sub_margin_v}"
     vf_chain = f"subtitles='{srt_esc}':force_style='{style_master}',eq=saturation=1.06:contrast=1.02"
     if canvas["letterbox_239"] and canvas["height"] == 1080:
@@ -878,6 +932,21 @@ def produce_episode(
         "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.3f}", out_master,
     ], check=True, stderr=subprocess.DEVNULL)
     print(f"[UniversalPipeline] ✓ Master ({canvas['aspect_ratio']} / {canvas['width']}x{canvas['height']}) READY -> {out_master}")
+
+    if upscale_4k and mode != "draft":
+        up_w = max(2, (canvas["width"] * 2) // 2 * 2)
+        up_h = max(2, (canvas["height"] * 2) // 2 * 2)
+        out_4k = os.path.join(
+            cfg["paths"]["output"],
+            f"{os.path.splitext(os.path.basename(ep_json_path))[0]}_MASTER_{up_w}x{up_h}.mp4",
+        )
+        subprocess.run([
+            FFMPEG, "-y", "-i", out_master,
+            "-vf", f"scale={up_w}:{up_h}:flags=lanczos,unsharp=3:3:0.4",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", out_4k,
+        ], check=True, stderr=subprocess.DEVNULL)
+        print(f"[UniversalPipeline] ✓ 4K Post-Render Upscale READY -> {out_4k}")
 
     if do_shorts:
         concat_9x16 = os.path.join(work_dir, "concat_9x16.txt")
@@ -935,10 +1004,15 @@ def main():
     ap.add_argument("--bgm", help="Fallback BGM WAV if no modular OST stems exist")
     ap.add_argument("--out-master", "--out-16x9", dest="out_master", help="Output Master MP4 path")
     ap.add_argument("--shorts-dir", help="Output directory for <=30s 9:16 Shorts")
-    ap.add_argument("--workers", type=int, default=6, help="Parallel Blender worker count")
+    ap.add_argument("--workers", type=int, default=1, help="Parallel Blender worker count (draft max=2, final=1 on 8GB M1)")
+    ap.add_argument("--mode", choices=["draft", "final"], default="final", help="Render profile: draft (960x402, <=2 workers) or final (1920x804, 1 worker, 8 TAA)")
+    ap.add_argument("--shots", help="Comma-separated shot_ids to force re-render (e.g. EP01P_S05,EP01P_S06)")
+    ap.add_argument("--force-render", action="store_true", help="Ignore persistent frame cache and re-render all shots")
+    ap.add_argument("--upscale-4k", action="store_true", help="Post-render FFmpeg 2x upscale (3840x1608) after 1920x804 final")
     ap.add_argument("--skip-render", action="store_true", help="Reuse existing rendered frames and re-mux audio/video")
     ap.add_argument("--skip-shorts", action="store_true", help="Skip 9:16 Shorts export")
     args = ap.parse_args()
+    only_shots = [s.strip() for s in args.shots.split(",") if s.strip()] if args.shots else None
     produce_episode(
         args.episode_json,
         audio_dir=args.audio_dir,
@@ -949,6 +1023,10 @@ def main():
         workers=args.workers,
         skip_render=args.skip_render,
         skip_shorts=args.skip_shorts,
+        mode=args.mode,
+        only_shots=only_shots,
+        force_render=args.force_render,
+        upscale_4k=args.upscale_4k,
     )
 
 

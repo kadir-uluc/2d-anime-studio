@@ -29,8 +29,13 @@ from studio_config import (  # noqa: E402
 )
 
 # Populated inside main() from project_config.json + live workspace assets
+# M1 8GB + Blender 5.3 Hardware Policy:
+# - Draft: 960x402 (TAA=4, <=2 workers); Final: 1920x804 (TAA=8, 1 worker) + optional FFmpeg 4K upscale.
+# - Lightweight FX Architecture: Any 2D Armature or Grease Pencil FX must use lightweight keyframe & vector
+#   layers only (no heavy cloth, fluid, or rigid body physics simulations).
 PROJ_CFG = {}
 CANVAS_SPEC = {"aspect_ratio": "16:9", "width": 1920, "height": 1080, "letterbox_239": False}
+TAA_SAMPLES = 8
 ENV_DIR = ""
 V3_DIR = ""
 V6_DIR = ""
@@ -53,24 +58,45 @@ def load_lipsync_env(wav_path: str, line_spans: list, fps: int = 24) -> dict:
     ch = wf.getnchannels()
     if ch > 1:
         smp = smp[::ch]
-    env = {}
+
+    # Pass 1: compute per-frame RMS + ZCR (vowel frequency proxy) per line and track per-character peak RMS
+    raw_lines = []
+    char_peaks = {}
     for item in line_spans:
         f0 = max(1, int(round(item["start_s"] * fps)))
         f1 = max(f0, int(round(item["end_s"] * fps)))
-        vals = []
+        rms_vals = []
+        zcr_vals = []
         for f in range(f0, f1 + 1):
             s0 = max(0, int(((f - 1) / fps) * sr))
             s1 = min(len(smp), int((f / fps) * sr))
             if s1 <= s0:
-                vals.append(0.0)
+                rms_vals.append(0.0)
+                zcr_vals.append(0.0)
             else:
-                pk = max(abs(x) for x in smp[s0:s1]) / 32768.0
-                vals.append(min(1.0, pk * 2.45))
-        if item.get("speaker"):
-            env[item["line_id"]] = {
-                "speaker": item["speaker"].replace(" (V.O.)", "").strip().lower(),
-                "vals": vals,
-            }
+                seg = smp[s0:s1]
+                rms = math.sqrt(sum(x * x for x in seg) / len(seg)) / 32768.0
+                rms_vals.append(rms)
+                zc = sum(1 for i in range(1, len(seg)) if (seg[i] >= 0) != (seg[i - 1] >= 0))
+                zcr_vals.append(zc / max(1, len(seg) - 1))
+        spk = item.get("speaker", "").replace(" (V.O.)", "").strip().lower()
+        if spk:
+            pk = max(rms_vals) if rms_vals else 0.0
+            char_peaks[spk] = max(char_peaks.get(spk, 0.0), pk)
+        raw_lines.append((item["line_id"], spk, rms_vals, zcr_vals))
+
+    # Pass 2: character-normalized RMS envelope + ZCR phoneme proxy
+    env = {}
+    for lid, spk, rms_vals, zcr_vals in raw_lines:
+        if not spk:
+            continue
+        char_pk = max(0.008, char_peaks.get(spk, 0.008))
+        norm_vals = [min(1.0, r / char_pk) for r in rms_vals]
+        env[lid] = {
+            "speaker": spk,
+            "vals": norm_vals,
+            "zcr": zcr_vals,
+        }
     return env
 
 
@@ -580,13 +606,218 @@ def set_head_state(facs, active_state, frame):
         af.keyframe_insert("default_value", frame=frame)
 
 
-def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.0, arm_prop=None):
+# Canonical 2D Grease Pencil mouth shape parameters: (half_width, open_height, lip_curve_sad, roundness)
+_GP_MOUTH_PARAMS = {
+    "closed":  (0.030, 0.0012, -0.0022, 0.0),
+    "mid":     (0.027, 0.0095, -0.0010, 0.25),
+    "open":    (0.029, 0.0195,  0.0000, 0.55),
+    "round_o": (0.017, 0.0155,  0.0000, 0.95),
+    "wide_e":  (0.036, 0.0080,  0.0010, 0.15),
+}
+
+
+def _eval_gp_mouth_strokes(params: tuple, scale_x: float = 1.0) -> tuple:
+    """Builds 3 lightweight vector strokes (cavity_fill, lip_stroke, center_line) from interpolated mouth params."""
+    hw, oh, sad, rnd = params
+    hw *= scale_x
+    # 12-point closed loop for mouth cavity + lip contour
+    n_pts = 12
+    cavity_pts = []
+    for i in range(n_pts):
+        ang = 2.0 * math.pi * i / n_pts
+        x = hw * math.cos(ang)
+        # Upper vs lower lip curve
+        s = math.sin(ang)
+        if s >= 0:
+            z = oh * s + sad * (1.0 - (x / max(1e-4, hw)) ** 2)
+        else:
+            z = oh * s * (1.0 + 0.18 * rnd)
+        cavity_pts.append((x, 0.0, z))
+    # Upper & lower outer lip contour
+    upper_pts = [(-hw * 1.08, 0.0, sad * 0.5), (-hw * 0.45, 0.0, oh * 0.85 + 0.003), (0.0, 0.0, oh * 0.72 + 0.002), (hw * 0.45, 0.0, oh * 0.85 + 0.003), (hw * 1.08, 0.0, sad * 0.5)]
+    lower_pts = [(-hw * 0.92, 0.0, -oh * 0.55 - 0.002), (-hw * 0.35, 0.0, -oh * 1.05 - 0.004), (0.0, 0.0, -oh * 1.12 - 0.004), (hw * 0.35, 0.0, -oh * 1.05 - 0.004), (hw * 0.92, 0.0, -oh * 0.55 - 0.002)]
+    return cavity_pts, upper_pts, lower_pts
+
+
+_GP_MOUTH_PROFILES = {
+    "elena": {
+        "front_uv": (0.5011, 0.7510),
+        "3q_uv": (0.5670, 0.8317),
+        "lip_color": (0.65, 0.04, 0.08, 1.0),
+        "cavity_color": (0.18, 0.03, 0.06, 1.0),
+        "hw_scale": 0.92,
+        "up_rad": (0.0020, 0.0011),
+        "lo_rad": (0.0022, 0.0012),
+        "single_line_closed": False,
+    },
+    "kael": {
+        "front_uv": (0.5050, 0.7767),
+        "3q_uv": (0.5346, 0.8225),
+        "lip_color": (0.06, 0.03, 0.03, 1.0),
+        "cavity_color": (0.30, 0.08, 0.10, 1.0),
+        "hw_scale": 1.18,
+        "up_rad": (0.0019, 0.0012),
+        "lo_rad": (0.0016, 0.0010),
+        "single_line_closed": True,
+    },
+}
+
+
+def create_gp_mouth_rig(cid: str, head_obj, sp: dict, is_3q: bool):
+    """Creates a lightweight Grease Pencil mouth object parented to the character head."""
+    gp = bpy.data.grease_pencils.new(f"{cid}_MouthGP")
+    obj = bpy.data.objects.new(f"{cid}_GPMouth", gp)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.parent = head_obj
+
+    prof_key = "elena" if cid.startswith("elena") else cid
+    prof = _GP_MOUTH_PROFILES.get(prof_key, _GP_MOUTH_PROFILES["kael"])
+
+    # Exact UV offset from neck_uv pivot to mouth center
+    neck_u, neck_v = sp["neck_uv"]
+    if is_3q:
+        mouth_u, mouth_v = prof["3q_uv"]
+        scale_x = 0.74 * prof["hw_scale"]
+    else:
+        mouth_u, mouth_v = prof["front_uv"]
+        scale_x = prof["hw_scale"]
+    obj.location = ((mouth_u - neck_u) * sp["w"], -0.015, (mouth_v - neck_v) * sp["h"])
+
+    # 0: MouthCavity (fill), 1: LipColor (lipstick or dark anime ink), 2: Teeth, 3: Tongue
+    m_cav = bpy.data.materials.new(f"{cid}_GPCavity")
+    bpy.data.materials.create_gpencil_data(m_cav)
+    m_cav.grease_pencil.show_stroke = False
+    m_cav.grease_pencil.show_fill = True
+    m_cav.grease_pencil.fill_color = prof["cavity_color"]
+    gp.materials.append(m_cav)
+
+    m_lip = bpy.data.materials.new(f"{cid}_GPLip")
+    bpy.data.materials.create_gpencil_data(m_lip)
+    m_lip.grease_pencil.show_stroke = True
+    m_lip.grease_pencil.color = prof["lip_color"]
+    gp.materials.append(m_lip)
+
+    m_teeth = bpy.data.materials.new(f"{cid}_GPTeeth")
+    bpy.data.materials.create_gpencil_data(m_teeth)
+    m_teeth.grease_pencil.show_stroke = True
+    m_teeth.grease_pencil.color = (0.95, 0.94, 0.92, 1.0)
+    gp.materials.append(m_teeth)
+
+    m_tongue = bpy.data.materials.new(f"{cid}_GPTongue")
+    bpy.data.materials.create_gpencil_data(m_tongue)
+    m_tongue.grease_pencil.show_stroke = True
+    m_tongue.grease_pencil.color = (0.76, 0.34, 0.38, 1.0)
+    gp.materials.append(m_tongue)
+
+    lyr = gp.layers.new("Mouth", set_active=True)
+    if hasattr(lyr, "use_lights"):
+        lyr.use_lights = False
+    return {"obj": obj, "layer": lyr, "scale_x": scale_x, "prof": prof}
+
+
+def set_gp_mouth_frame(gp_rig: dict, frame: int, params: tuple):
+    """Writes interpolated Grease Pencil mouth strokes for a given frame."""
+    lyr = gp_rig["layer"]
+    prof = gp_rig["prof"]
+    frm = lyr.frames.new(frame)
+    cav_pts, up_pts, lo_pts = _eval_gp_mouth_strokes(params, scale_x=gp_rig["scale_x"])
+    is_closed_line = prof["single_line_closed"] and (params[1] <= 0.0025)
+    if is_closed_line:
+        frm.drawing.add_strokes([len(up_pts)])
+        st1 = frm.drawing.strokes[0]
+        st1.material_index = 1
+        for i, co in enumerate(up_pts):
+            st1.points[i].position = co
+            st1.points[i].radius = prof["up_rad"][0] if 1 <= i <= 3 else prof["up_rad"][1]
+        return
+
+    hw, oh, _, _ = params
+    hw_s = hw * gp_rig["scale_x"]
+    show_teeth = oh > 0.0065
+    show_tongue = oh > 0.0095
+
+    stroke_counts = [len(cav_pts)]
+    if show_teeth:
+        stroke_counts.append(3)
+    if show_tongue:
+        stroke_counts.append(3)
+    stroke_counts.extend([len(up_pts), len(lo_pts)])
+
+    frm.drawing.add_strokes(stroke_counts)
+    idx_s = 0
+    # Stroke 0: dark interior cavity
+    st0 = frm.drawing.strokes[idx_s]
+    idx_s += 1
+    st0.material_index = 0
+    if hasattr(st0, "cyclic"):
+        st0.cyclic = True
+    for i, co in enumerate(cav_pts):
+        st0.points[i].position = co
+        st0.points[i].radius = 0.001
+
+    # Optional subtle upper teeth
+    if show_teeth:
+        st_t = frm.drawing.strokes[idx_s]
+        idx_s += 1
+        st_t.material_index = 2
+        t_pts = [(-hw_s * 0.56, -0.001, oh * 0.42), (0.0, -0.001, oh * 0.48), (hw_s * 0.56, -0.001, oh * 0.42)]
+        for i, co in enumerate(t_pts):
+            st_t.points[i].position = co
+            st_t.points[i].radius = 0.0022
+
+    # Optional subtle tongue highlight
+    if show_tongue:
+        st_g = frm.drawing.strokes[idx_s]
+        idx_s += 1
+        st_g.material_index = 3
+        g_pts = [(-hw_s * 0.40, -0.001, -oh * 0.56), (0.0, -0.001, -oh * 0.48), (hw_s * 0.40, -0.001, -oh * 0.56)]
+        for i, co in enumerate(g_pts):
+            st_g.points[i].position = co
+            st_g.points[i].radius = 0.0028
+
+    # Upper lip
+    st1 = frm.drawing.strokes[idx_s]
+    idx_s += 1
+    st1.material_index = 1
+    for i, co in enumerate(up_pts):
+        st1.points[i].position = co
+        st1.points[i].radius = prof["up_rad"][0] if 1 <= i <= 3 else prof["up_rad"][1]
+    # Lower lip
+    st2 = frm.drawing.strokes[idx_s]
+    st2.material_index = 1
+    for i, co in enumerate(lo_pts):
+        st2.points[i].position = co
+        st2.points[i].radius = prof["lo_rad"][0] if 1 <= i <= 3 else prof["lo_rad"][1]
+
+
+def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.0, arm_prop=None, facing: str = "front"):
     sp = CHAR_SPECS[cid]
-    torso_path = sp.get("torso_path") or os.path.join(V3_DIR, f"{cid}_torso.png")
+    base_torso = sp.get("torso_path") or os.path.join(V3_DIR, f"{cid}_torso.png")
+    prefix = os.path.splitext(os.path.basename(base_torso))[0]
+    if prefix.endswith("_torso"):
+        prefix = prefix[:-6]
+
+    use_3q = False
+    torso_path = base_torso
+    states_map = sp["states"]
+    if facing in ("left", "right"):
+        t3q = os.path.join(V3_DIR, f"{prefix}_3q_torso.png")
+        h3q_neu = os.path.join(V3_DIR, f"{prefix}_3q_head_neutral.png")
+        if os.path.exists(t3q) and os.path.exists(h3q_neu):
+            use_3q = True
+            torso_path = t3q
+            states_map = {}
+            for st_name in ["neutral", "half_blink", "blink", "mid", "open", "round", "wide"]:
+                cand = os.path.join(V3_DIR, f"{prefix}_3q_head_{st_name}.png")
+                if os.path.exists(cand):
+                    states_map[st_name] = cand
+
     torso = make_iroshitei_plane(
         f"{cid}_Torso", torso_path,
         sp["w"], sp["h"], iro_cfg, loc=(x, y, z), pivot_uv=(0.5, 0.15)
     )
+    if use_3q and facing == "left":
+        torso.scale = (-1.0, 1.0, 1.0)
     arm_obj = None
     if arm_prop:
         ap = os.path.join(V3_DIR, arm_prop)
@@ -599,10 +830,22 @@ def spawn_studio_char(cid: str, x: float, z: float, iro_cfg: dict, y: float = 0.
             )
             arm_obj.parent = torso
     head, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock = make_iroshitei_head(
-        f"{cid}_Head", cid, sp["states"], sp["w"], sp["h"], sp["neck_uv"],
+        f"{cid}_Head", cid, states_map, sp["w"], sp["h"], sp["neck_uv"],
         torso, iro_cfg, eye_uv_cfg=sp.get("eye_shadow_uv")
     )
-    return torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock
+    gp_mouth = None
+    ml_cand = os.path.join(V3_DIR, f"{prefix}_{'3q_' if use_3q else ''}head_mouthless.png")
+    if os.path.exists(ml_cand):
+        # Swap neutral face plate to clean mouthless texture and attach Grease Pencil mouth rig
+        ml_states = dict(states_map)
+        ml_states["neutral"] = ml_cand
+        bpy.data.objects.remove(head, do_unlink=True)
+        head, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock = make_iroshitei_head(
+            f"{cid}_Head", cid, ml_states, sp["w"], sp["h"], sp["neck_uv"],
+            torso, iro_cfg, eye_uv_cfg=sp.get("eye_shadow_uv")
+        )
+        gp_mouth = create_gp_mouth_rig(cid, head, sp, is_3q=use_3q)
+    return torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock, gp_mouth
 
 
 def compute_camera_rig(shot: dict, lens_mm: float = 50.0) -> tuple:
@@ -712,6 +955,52 @@ def add_foreground_bokeh_and_dust(cm_x: float, cm_y: float, cm_z: float, lens_sc
             p = (f - 1) / max(1, tf - 1)
             orb.location = (ox0 + dx * p, oy, oz0 + dz * p)
             orb.keyframe_insert("location", frame=f)
+
+
+def add_dynamic_lightning_gp(tf: int, flash_frame: int = 15, duration_frames: int = 4, cm_x: float = 0.0, cm_y: float = -4.5, cm_z: float = 1.45, fg_y: float = -0.3):
+    """Lightweight Blender 5.3 Grease Pencil vector lightning + 3-4 frame exposure flash (no noise/physics)."""
+    gp = bpy.data.grease_pencils.new("DynamicLightningGP")
+    obj = bpy.data.objects.new("BG_DynamicLightning", gp)
+    bpy.context.scene.collection.objects.link(obj)
+
+    mat = bpy.data.materials.new("LightningGPMat")
+    bpy.data.materials.create_gpencil_data(mat)
+    mat.grease_pencil.show_stroke = True
+    mat.grease_pencil.color = (0.92, 0.97, 1.0, 1.0)
+    gp.materials.append(mat)
+
+    lyr = gp.layers.new("Bolt", set_active=True)
+    if hasattr(lyr, "use_lights"):
+        lyr.use_lights = False
+    frm = lyr.frames.new(1)
+    # Jagged bolt + 2 branches placed in sky plane behind characters (y=4.2)
+    strokes_pts = [
+        [(2.6, 4.2, 3.6), (2.35, 4.2, 2.95), (2.55, 4.2, 2.45), (2.15, 4.2, 1.85), (2.32, 4.2, 1.35), (2.05, 4.2, 0.90)],
+        [(2.35, 4.2, 2.95), (1.95, 4.2, 2.50), (1.80, 4.2, 2.15)],
+        [(2.55, 4.2, 2.45), (2.85, 4.2, 2.05), (2.95, 4.2, 1.75)],
+    ]
+    frm.drawing.add_strokes([len(p) for p in strokes_pts])
+    for s_idx, pts in enumerate(strokes_pts):
+        st = frm.drawing.strokes[s_idx]
+        st.material_index = 0
+        for i, co in enumerate(pts):
+            st.points[i].position = co
+            st.points[i].radius = 0.025 if s_idx == 0 else 0.014
+
+    end_f = flash_frame + max(2, duration_frames) - 1
+    vs = bpy.context.scene.view_settings
+    for f in range(1, tf + 1, 2):
+        is_on = (flash_frame <= f <= end_f)
+        obj.hide_render = not is_on
+        obj.keyframe_insert("hide_render", frame=f)
+        # Clean zero-noise scene illumination flash via view_settings.exposure
+        if f == flash_frame or f == flash_frame + 1:
+            vs.exposure = 1.25
+        elif flash_frame < f <= end_f:
+            vs.exposure = 0.55
+        else:
+            vs.exposure = 0.0
+        vs.keyframe_insert("exposure", frame=f)
 
 
 def _render_configured_insert(loc_preset: str, tf: int, shot: dict = None) -> tuple | None:
@@ -907,10 +1196,18 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             else:
                 x_pos = pos_map[i_c]
             y_pos = 0.05 * i_c
-            torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock = spawn_studio_char(
-                cid, x_pos, -0.05, iro_cfg, y=y_pos, arm_prop=cs.get("arm_prop")
+            facing = cs.get("facing")
+            if not facing:
+                if len(mid_chars) >= 2:
+                    facing = "right" if x_pos < 0 else "left"
+                elif shot.get("camera_style") == "over_the_shoulder" and len(mid_chars) == 1:
+                    facing = "right" if x_pos < 0 else "left"
+                else:
+                    facing = "front"
+            torso, head, arm_obj, facs, base_st, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock, gp_mouth = spawn_studio_char(
+                cid, x_pos, -0.05, iro_cfg, y=y_pos, arm_prop=cs.get("arm_prop"), facing=facing
             )
-            actors[cid] = (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock)
+            actors[cid] = (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock, gp_mouth)
 
         aref = shot.get("audio_ref", "")
         lid = aref[:-2] if (aref.endswith("_A") or aref.endswith("_B")) else aref
@@ -932,7 +1229,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
         if tf >= 88:
             blink_centers.append(rng.randint(int(tf * 0.65), tf - 10))
 
-        for cid, (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock) in actors.items():
+        for cid, (torso, head, arm_obj, facs, base_st, x_pos, y_pos, cs, sh_gain_sock, sh_col_sock, sp_gain_sock, sp_flip_sock, gp_mouth) in actors.items():
             speaks = (bool(cs.get("lip_sync", False)) and (lspk == cid or lspk == cid.split("@")[0]))
             emo_start = cs.get("emotion_start", "neutral")
             emo_end = cs.get("emotion_end", emo_start)
@@ -957,12 +1254,17 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
             sp = CHAR_SPECS[cid]
             arm_bx = ((0.18 if float(sp.get("default_sign", -1.0)) > 0 else 0.82) - 0.5) * sp["w"]
 
+            last_mouth_st = base_st
+            mouth_hold_until = 0
+            cur_gp_params = _GP_MOUTH_PARAMS["closed"]
+            lzcr = linfo.get("zcr", [])
             for f in range(1, tf + 1, 2):
                 raw_p = (f - 1) / max(1, tf - 1)
                 p = _smoothstep(0.0, 1.0, raw_p)
                 t_sec = (f - 1) / 24.0
                 dx = 0.0
-                dz = 0.0
+                # Slow natural breathing on Z axis for all characters
+                dz = 0.004 * math.sin(t_sec * 1.45 + phase)
                 if lean_dir == "in":
                     dx = (-0.09 if x_pos > 0 else 0.09) * p
                 elif lean_dir == "back":
@@ -978,6 +1280,8 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                 torso.keyframe_insert("rotation_euler", frame=f)
 
                 rot_y = 1.2 * math.sin(t_sec * 1.2 + phase) if "head_sway" in loops else 0.0
+                if cs.get("lip_sync", False):
+                    rot_y += 1.5 * math.sin(t_sec * 2.1 + phase * 0.7)
                 if "nod" in loops:
                     rot_y += 2.6 * math.sin(p * math.pi * 2.0)
                 if micro_gest == "subtle_nod":
@@ -1009,10 +1313,13 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                     arm_obj.keyframe_insert("rotation_euler", frame=f)
 
                 amp = 0.0
+                zcr_val = 0.0
                 if speaks and lvals:
                     pos_in_wav = seg_start + (seg_end - seg_start) * (f - 1) / max(1, tf - 1)
                     vi = min(len(lvals) - 1, max(0, int(pos_in_wav * (len(lvals) - 1))))
                     amp = lvals[vi]
+                    if lzcr and vi < len(lzcr):
+                        zcr_val = lzcr[vi]
 
                 can_blink = (not (speaks and amp >= 0.09)) and (emo_end not in ("surprised", "shock")) and ("blink" in facs)
                 is_full_blink = can_blink and (f in blink_centers)
@@ -1022,23 +1329,67 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
                     or (micro_gest == "avert_gaze_pre_speech" and f <= 9)
                 )
 
-                if is_full_blink:
-                    st_pick = "blink"
-                elif is_half_blink and "half_blink" in facs:
-                    st_pick = "half_blink"
-                elif speaks and amp > 0.44 and "open" in facs:
-                    st_pick = "open"
-                elif speaks and amp > 0.14 and "mid" in facs:
-                    st_pick = "mid"
-                elif is_dart and "eye_dart" in facs:
-                    st_pick = "eye_dart"
-                elif (not speaks) and emo_end in facs and p >= 0.35:
-                    st_pick = emo_end
-                elif (not speaks) and emo_start in facs and p < 0.35:
-                    st_pick = emo_start
+                # Mouth state selection: Grease Pencil interpolated hybrid OR sprite swap
+                is_speech_end = speaks and (f >= max(1, tf - 3))
+                if gp_mouth is not None:
+                    # Keep mouthless face plate on neutral/blink states; drive mouth with interpolated GP
+                    if is_full_blink:
+                        st_pick = "blink"
+                    elif is_half_blink and "half_blink" in facs:
+                        st_pick = "half_blink"
+                    else:
+                        st_pick = base_st
+                    set_head_state(facs, st_pick, f)
+
+                    if (not speaks) or is_speech_end or amp <= 0.12:
+                        tgt_shape = "closed"
+                    elif amp > 0.50:
+                        tgt_shape = "open"
+                    elif amp > 0.16 and zcr_val < 0.075:
+                        tgt_shape = "round_o"
+                    elif amp > 0.16 and zcr_val > 0.135:
+                        tgt_shape = "wide_e"
+                    else:
+                        tgt_shape = "mid"
+                    tgt_p = _GP_MOUTH_PARAMS[tgt_shape]
+                    # 2-3 frame smooth vector interpolation
+                    alpha_lerp = 0.55 if tgt_shape != "closed" else 0.65
+                    cur_gp_params = tuple(c + (t - c) * alpha_lerp for c, t in zip(cur_gp_params, tgt_p))
+                    set_gp_mouth_frame(gp_mouth, f, cur_gp_params)
                 else:
-                    st_pick = base_st
-                set_head_state(facs, st_pick, f)
+                    if is_full_blink:
+                        st_pick = "blink"
+                    elif is_half_blink and "half_blink" in facs:
+                        st_pick = "half_blink"
+                    elif speaks and (not is_speech_end):
+                        if amp > 0.68 and "wide" in facs:
+                            cand_m = "wide"
+                        elif amp > 0.44 and "open" in facs:
+                            cand_m = "open"
+                        elif amp > 0.28 and "round" in facs:
+                            cand_m = "round"
+                        elif amp > 0.14 and "mid" in facs:
+                            cand_m = "mid"
+                        else:
+                            cand_m = base_st
+
+                        if cand_m != last_mouth_st:
+                            if f >= mouth_hold_until:
+                                last_mouth_st = cand_m
+                                mouth_hold_until = f + 2
+                        st_pick = last_mouth_st
+                    elif is_speech_end:
+                        last_mouth_st = base_st
+                        st_pick = base_st
+                    elif is_dart and "eye_dart" in facs:
+                        st_pick = "eye_dart"
+                    elif (not speaks) and emo_end in facs and p >= 0.35:
+                        st_pick = emo_end
+                    elif (not speaks) and emo_start in facs and p < 0.35:
+                        st_pick = emo_start
+                    else:
+                        st_pick = base_st
+                    set_head_state(facs, st_pick, f)
 
                 sh_tr = _smoothstep(0.08, 0.48, raw_p)
                 sh_gain_sock.default_value = sh_w0 + (sh_w1 - sh_w0) * sh_tr
@@ -1117,6 +1468,12 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     if shot.get("visual_effect") == "heartbeat_eye_flare" and not is_title:
         add_heartbeat_flare_plane(cm_x, fg_y, cm_z, tf)
 
+    if (shot.get("lightning_flash") or shot.get("sfx") == "thunder") and not is_title:
+        lf_start = int(shot.get("lightning_frame", max(5, tf // 3)))
+        if lf_start % 2 == 0:
+            lf_start += 1
+        add_dynamic_lightning_gp(tf, flash_frame=lf_start, duration_frames=4, cm_x=cm_x, cm_y=cm_y, cm_z=cm_z, fg_y=fg_y)
+
     loc_cap_obj = None
     loc_cap = shot.get("location_time_caption", "").strip()
     cap_png = os.path.join(out_root, f"_cap_{sid}.png")
@@ -1193,7 +1550,7 @@ def render_shot(shot: dict, idx: int, env: dict, out_root: str):
     scene.render.resolution_percentage = 100
     scene.render.engine = 'BLENDER_EEVEE'
     if hasattr(scene, 'eevee') and hasattr(scene.eevee, 'taa_render_samples'):
-        scene.eevee.taa_render_samples = 4
+        scene.eevee.taa_render_samples = int(TAA_SAMPLES)
     scene.view_settings.view_transform = 'Standard'
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGB'
@@ -1236,7 +1593,9 @@ def main():
     proj_dir = proj_dir or bdata.get("project_dir") or os.environ.get("ANIME_PROJECT_DIR")
     if not proj_dir:
         proj_dir = resolve_project_dir(episode_json=batch_json)
+    global TAA_SAMPLES
     init_project_context(proj_dir, ep_meta=bdata.get("canvas") or bdata)
+    TAA_SAMPLES = int(bdata.get("taa_samples", 4 if CANVAS_SPEC.get("width", 1920) < 1280 else 8))
     env = load_lipsync_env(master_wav, bdata.get("line_frame_spans", []), fps=int(PROJ_CFG.get("fps", 24)))
     for i_s, sh in enumerate(bdata["shots"]):
         render_shot(sh, i_s, env, out_root)

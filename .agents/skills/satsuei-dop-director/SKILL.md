@@ -36,3 +36,14 @@ Render başlamadan **önce** bölüm JSON'unu sinematografi açısından denetle
    * **Sinematografi Özeti:** Lens dağılım tablosu ve sahne ışık haritası.
    * **Öncelikli İyileştirmeler:** Her bulgu için `shot_id` + mevcut ayar → önerilen sinematik ayar (ör. `two_shot` → `over_the_shoulder` veya `extreme_close_up` + `dutch_angle`).
    * Kullanıcı onaylarsa JSON üzerindeki `camera_style`, `camera_angle`, `lighting_mood` ve `location_time_caption` güncellemelerini uygula.
+
+## Donanım & Render Politikası (MacBook Air M1 8 GB RAM / Blender 5.3)
+
+1. **İşçi (Worker) Yönetimi:** Taslak (`--mode draft`) renderlarda en fazla **2 işçi** (`--workers 2`), yüksek çözünürlüklü final (`--mode final`) renderlarda 8 GB bellek taşmasını önlemek için **1 işçi** (`--workers 1`) kullan.
+2. **Çözünürlük Stratejisi:**
+   * Kontrol ve ön izleme çıktıları için **`960x402`** (`2.39:1`, `--mode draft`, `TAA=4`) kullan.
+   * Finalde Blender'ı 8 GB RAM sınırında zorlamamak için **`1920x804`** (`--mode final`, `TAA=8`) temiz çıktı al; `3840x1608` (4K) gerekiyorsa render sonrası `--upscale-4k` (FFmpeg upscale) adımıyla yükselt. (Eğer kesin native 4K şartsa mutlaka 1 işçi ve düşük doku boyutuyla tek sahne test et.)
+3. **Kalıcı Kare Önbelleği (Incremental Render):** Bölüm onaylanana kadar render alınan kareleri **silme**. macOS yeniden başlatmalarında kaybolmaması için `/tmp` yerine proje içindeki kalıcı **`cache/frames/<bolum>/`** klasörünü kullan. Revizyonlarda değişmeyen sahnelerin karelerini koru, yalnızca değişen sahneleri (`--shots`) yeniden render alıp birleştir.
+4. **Parçalı Üretim:** Uzun bölümleri tek seferde değil, Act / Sahne bazlı parçalara bölerek (`--shots`) render et ve kurguda birleştir.
+5. **Hafif Efekt Mimarisi:** Eklenecek 2D kemik (`Armature`) ve `Grease Pencil` efektlerini ağır fizik simülasyonları (`cloth`, `fluid`, `rigid body`) yerine hafif keyframe ve vektör katmanlarıyla kur. Yıldırım/flaş aydınlanmalarında EEVEE düşük sample'da kumlanma yapan yarı-saydam düzlemler yerine **`Grease Pencil` vektör çizgisi + `view_settings.exposure` anahtar karelemesi** kullan.
+6. **İkili Diyalog Bakışı (`3/4 View`) & Dudak Canlılığı:** İkili diyaloglarda (`two_shot`) karakterler kameraya değil `3/4 View` katmanlarıyla birbirlerine bakar; dudaklar karakter bazlı RMS + `zcr` fonem analizli `GreasePencil` vektör geçişiyle çalışır.
